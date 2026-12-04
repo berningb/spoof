@@ -22,6 +22,9 @@ public class MainWindowViewModelTests
         Assert.True(model.SaveProfileCommand.CanExecute(null));
         Assert.True(model.LoadProfileCommand.CanExecute(null));
         Assert.True(model.RunTestClientCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.False(model.InventoryStale);
+        Assert.Equal(0, model.LiveCancellationSources);
     }
 
     [Fact]
@@ -56,7 +59,11 @@ public class MainWindowViewModelTests
         Assert.DoesNotContain("fixture-serial-a", model.Disks[0].Serial);
         Assert.DoesNotContain("fixture-serial-b", model.Disks[1].Serial);
         Assert.False(model.HasTestClientResult);
+        Assert.False(model.InventoryStale);
         Assert.True(model.ReadInventoryCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.True(model.Operation.IsCompletedSuccessfully);
+        Assert.Equal(0, model.LiveCancellationSources);
     }
 
     [Fact]
@@ -75,7 +82,10 @@ public class MainWindowViewModelTests
         Assert.Equal(profileDevice, model.ProfileDeviceId);
         Assert.False(model.HasInventory);
         Assert.Empty(model.Disks);
+        Assert.False(model.InventoryStale);
         Assert.Equal("Inventory read failed.", model.Status);
+        Assert.True(model.ReadInventoryCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
         Assert.DoesNotContain("fixture-wmi-secret", model.Status);
         Assert.DoesNotContain("fixture-wmi-secret", model.ProfileDeviceId);
         Assert.DoesNotContain("fixture-wmi-secret", model.DiskStatus);
@@ -399,6 +409,7 @@ public class MainWindowViewModelTests
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
         var serial = model.Disks[0].Serial;
+        Assert.False(model.InventoryStale);
 
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
@@ -406,7 +417,10 @@ public class MainWindowViewModelTests
         Assert.Same(profile, model.SelectedProfile);
         Assert.Equal(serial, model.Disks[0].Serial);
         Assert.Equal("Model A", model.Disks[0].Model);
+        Assert.True(model.InventoryStale);
         Assert.Equal("Inventory read failed.", model.Status);
+        Assert.True(model.ReadInventoryCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
         Assert.DoesNotContain("fixture-wmi-secret", model.DiskStatus);
     }
 
@@ -455,6 +469,7 @@ public class MainWindowViewModelTests
             Assert.False(model.SaveProfileCommand.CanExecute(null));
             Assert.False(model.LoadProfileCommand.CanExecute(null));
             Assert.False(model.RunTestClientCommand.CanExecute(null));
+            Assert.True(model.CancelOperationCommand.CanExecute(null));
 
             model.ReadInventoryCommand.Execute(null);
             model.GenerateProfileCommand.Execute(null);
@@ -488,6 +503,8 @@ public class MainWindowViewModelTests
         Assert.DoesNotContain("fixture-disk", model.Disks[0].Serial);
         Assert.Equal(1, inventory.Calls);
         Assert.True(model.GenerateProfileCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.False(model.InventoryStale);
     }
 
     [Fact]
@@ -509,6 +526,7 @@ public class MainWindowViewModelTests
         try
         {
             Assert.False(model.ReadInventoryCommand.CanExecute(null));
+            Assert.False(model.CancelOperationCommand.CanExecute(null));
             model.ReadInventoryCommand.Execute(null);
             model.GenerateProfileCommand.Execute(null);
             Assert.Same(selected, model.SelectedProfile);
@@ -527,6 +545,299 @@ public class MainWindowViewModelTests
         Assert.Same(selected, model.SelectedProfile);
         Assert.Equal("Synthetic profile selected.", model.Status);
         Assert.Equal(0, inventory.Calls);
+    }
+
+    [Fact]
+    public async Task CancellationBeforeExecutionDoesNotReadInventory()
+    {
+        var inventory = new ScriptedInventory(SampleInventory());
+        var model = Create(inventory, profiles: new ProfileGenerator(), client: new InProcessTestClient());
+        model.GenerateProfileCommand.Execute(null);
+        model.RunTestClientCommand.Execute(null);
+        var profile = model.SelectedProfile;
+        var clientText = model.TestClientResult;
+        model.BeforeInventoryWork = source => source.Cancel();
+
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+
+        Assert.Equal(0, inventory.Calls);
+        Assert.Equal("Inventory read cancelled.", model.Status);
+        Assert.False(model.HasInventory);
+        Assert.False(model.InventoryStale);
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.True(model.HasTestClientResult);
+        Assert.True(model.ReadInventoryCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.Equal(0, model.LiveCancellationSources);
+        Assert.DoesNotContain("fixture-device", model.Status);
+    }
+
+    [Fact]
+    public async Task CancellationDuringExecutionPreservesMaskedInventoryAndProfile()
+    {
+        var inventory = new GateInventory { ObserveCancellation = true, Snapshot = SampleInventory() };
+        inventory.Snapshot = new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board", [new PhysicalDisk("kept-model", "1073741824", "SCSI", "fixture-disk")], DiskEnumerationResult.Succeeded);
+        var model = Create(inventory, profiles: new ProfileGenerator(), client: new InProcessTestClient());
+        await Complete(inventory, model);
+        model.GenerateProfileCommand.Execute(null);
+        model.RunTestClientCommand.Execute(null);
+        var serial = model.Disks[0].Serial;
+        var profile = model.SelectedProfile;
+        var clientText = model.TestClientResult;
+        inventory.Snapshot = new HardwareSnapshot("Local inventory", "fixture-device-2", "fixture-board", [new PhysicalDisk("replacement-model", "1073741824", "SCSI", "fixture-disk-2")], DiskEnumerationResult.Succeeded);
+        inventory.Arm();
+        var entered = inventory.Entered;
+
+        model.ReadInventoryCommand.Execute(null);
+        await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal("Reading local inventory...", model.Status);
+        Assert.False(model.GenerateProfileCommand.CanExecute(null));
+        Assert.True(model.CancelOperationCommand.CanExecute(null));
+        model.CancelOperationCommand.Execute(null);
+        Assert.Equal("Inventory read cancelled.", model.Status);
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.False(model.ReadInventoryCommand.CanExecute(null));
+        inventory.Release();
+        await Wait(model.Operation);
+
+        Assert.Equal(serial, model.Disks[0].Serial);
+        Assert.Equal("kept-model", model.Disks[0].Model);
+        Assert.True(model.InventoryStale);
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.True(model.HasTestClientResult);
+        Assert.Equal("Inventory read cancelled.", model.Status);
+        Assert.DoesNotContain("fixture-device-2", model.InventoryDeviceId);
+        Assert.DoesNotContain("fixture-disk-2", model.Disks[0].Serial);
+        Assert.True(model.ReadInventoryCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+        Assert.Equal(0, model.LiveCancellationSources);
+    }
+
+    [Fact]
+    public async Task LateSnapshotAfterCancellationIsNotPublished()
+    {
+        var inventory = new GateInventory
+        {
+            Snapshot = new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board", [new PhysicalDisk("kept-model", "1073741824", "SCSI", "fixture-disk")], DiskEnumerationResult.Succeeded)
+        };
+        var model = Create(inventory, profiles: new ProfileGenerator());
+        model.GenerateProfileCommand.Execute(null);
+        var profile = model.SelectedProfile;
+        await Complete(inventory, model);
+        var serial = model.Disks[0].Serial;
+        inventory.Snapshot = new HardwareSnapshot("Local inventory", "fixture-late", "fixture-board", [new PhysicalDisk("late-model", "1073741824", "SCSI", "fixture-late-serial")], DiskEnumerationResult.Succeeded);
+        inventory.Arm();
+        var entered = inventory.Entered;
+
+        model.ReadInventoryCommand.Execute(null);
+        await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        model.CancelOperationCommand.Execute(null);
+        inventory.Release();
+        await Wait(model.Operation);
+
+        Assert.Equal(serial, model.Disks[0].Serial);
+        Assert.Equal("kept-model", model.Disks[0].Model);
+        Assert.True(model.InventoryStale);
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.Equal("Inventory read cancelled.", model.Status);
+        Assert.DoesNotContain("fixture-late", model.InventoryDeviceId);
+        Assert.DoesNotContain("fixture-late-serial", model.DiskStatus);
+        Assert.Equal(0, model.LiveCancellationSources);
+    }
+
+    [Fact]
+    public async Task RepeatedCancellationThenSuccessReleasesCancellationSources()
+    {
+        var inventory = new GateInventory { ObserveCancellation = true };
+        var model = Create(inventory, profiles: new ProfileGenerator());
+        model.GenerateProfileCommand.Execute(null);
+        var profile = model.SelectedProfile;
+
+        for (var attempt = 0; attempt < 3; attempt++)
+        {
+            inventory.Arm();
+            var entered = inventory.Entered;
+            model.ReadInventoryCommand.Execute(null);
+            await entered.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.True(model.CancelOperationCommand.CanExecute(null));
+            Assert.False(model.SaveProfileCommand.CanExecute(null));
+            model.CancelOperationCommand.Execute(null);
+            inventory.Release();
+            await Wait(model.Operation);
+            Assert.Equal("Inventory read cancelled.", model.Status);
+            Assert.False(model.HasInventory);
+            Assert.False(model.InventoryStale);
+            Assert.True(model.ReadInventoryCommand.CanExecute(null));
+            Assert.False(model.CancelOperationCommand.CanExecute(null));
+            Assert.Equal(0, model.LiveCancellationSources);
+        }
+
+        inventory.ObserveCancellation = false;
+        await Complete(inventory, model);
+
+        Assert.True(model.HasInventory);
+        Assert.False(model.InventoryStale);
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.Disks[0].Serial);
+        Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
+        Assert.Equal(0, model.LiveCancellationSources);
+        Assert.True(model.GenerateProfileCommand.CanExecute(null));
+        Assert.False(model.CancelOperationCommand.CanExecute(null));
+    }
+
+    [Fact]
+    public async Task SuccessfulRefreshClearsTheStaleInventoryMark()
+    {
+        var calls = 0;
+        var inventory = new ScriptedInventory(() =>
+        {
+            calls++;
+            if (calls == 2) throw new InvalidOperationException("fixture-wmi-secret");
+            return SampleInventory();
+        });
+        var model = Create(inventory);
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+        Assert.True(model.InventoryStale);
+        Assert.Equal("Inventory read failed.", model.Status);
+
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+
+        Assert.False(model.InventoryStale);
+        Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.InventoryDeviceId);
+        Assert.DoesNotContain("fixture-wmi-secret", model.DiskStatus);
+    }
+
+    [Fact]
+    public void GeneratingOrLoadingADifferentProfileClearsTheTestClientResult()
+    {
+        var dialogs = new FakeDialogs();
+        var store = new RecordingStore();
+        var model = Create(profiles: new ProfileGenerator(), store: store, dialogs: dialogs, client: new InProcessTestClient());
+        model.GenerateProfileCommand.Execute(null);
+        var first = model.SelectedProfile;
+        Assert.NotNull(first);
+        model.RunTestClientCommand.Execute(null);
+        Assert.True(model.HasTestClientResult);
+
+        model.GenerateProfileCommand.Execute(null);
+
+        Assert.False(model.HasTestClientResult);
+        Assert.Equal("", model.TestClientResult);
+        Assert.NotEqual(first.DeviceId, model.ProfileDeviceId);
+        Assert.Equal("Synthetic profile selected.", model.Status);
+
+        model.RunTestClientCommand.Execute(null);
+        var clientText = model.TestClientResult;
+        store.LoadResult = first;
+        dialogs.OpenResults.Enqueue("fixture-profile.json");
+        model.LoadProfileCommand.Execute(null);
+
+        Assert.Equal(first.DeviceId, model.ProfileDeviceId);
+        Assert.False(model.HasTestClientResult);
+        Assert.Equal("", model.TestClientResult);
+        Assert.NotEqual(clientText, model.TestClientResult);
+        Assert.Equal("Synthetic profile loaded.", model.Status);
+    }
+
+    [Fact]
+    public void TheSameLoadedProfileKeepsTheTestClientResult()
+    {
+        var dialogs = new FakeDialogs();
+        var store = new RecordingStore();
+        var model = Create(store: store, dialogs: dialogs, client: new InProcessTestClient());
+        model.GenerateProfileCommand.Execute(null);
+        var selected = model.SelectedProfile;
+        Assert.NotNull(selected);
+        model.RunTestClientCommand.Execute(null);
+        var clientText = model.TestClientResult;
+        store.LoadResult = selected;
+        dialogs.OpenResults.Enqueue("fixture-profile.json");
+
+        model.LoadProfileCommand.Execute(null);
+
+        Assert.Equal(selected.DeviceId, model.ProfileDeviceId);
+        Assert.True(model.HasTestClientResult);
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.Equal("Synthetic profile loaded.", model.Status);
+    }
+
+    [Fact]
+    public void FailedLoadAndCancelledDialogKeepTheTestClientResult()
+    {
+        var dialogs = new FakeDialogs();
+        var store = new RecordingStore { LoadError = new IOException("fixture-secret-path") };
+        var model = Create(profiles: new ProfileGenerator(), store: store, dialogs: dialogs, client: new InProcessTestClient());
+        model.GenerateProfileCommand.Execute(null);
+        model.RunTestClientCommand.Execute(null);
+        var clientText = model.TestClientResult;
+        var profile = model.SelectedProfile;
+        dialogs.OpenResults.Enqueue(null);
+
+        model.LoadProfileCommand.Execute(null);
+
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.True(model.HasTestClientResult);
+        Assert.Same(profile, model.SelectedProfile);
+        dialogs.OpenResults.Enqueue("fixture-load.json");
+
+        model.LoadProfileCommand.Execute(null);
+
+        Assert.Equal("Synthetic profile could not be loaded.", model.Status);
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.True(model.HasTestClientResult);
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.DoesNotContain("fixture-secret-path", model.Status);
+        Assert.DoesNotContain("fixture-secret-path", model.TestClientResult);
+    }
+
+    [Fact]
+    public async Task DisposeDropsALateInventoryResultWithoutFurtherNotifications()
+    {
+        var inventory = new GateInventory
+        {
+            Snapshot = new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board", [new PhysicalDisk("kept-model", "1073741824", "SCSI", "fixture-disk")], DiskEnumerationResult.Succeeded)
+        };
+        var model = Create(inventory, profiles: new ProfileGenerator());
+        await Complete(inventory, model);
+        var serial = model.Disks[0].Serial;
+        var notifications = 0;
+        model.PropertyChanged += (_, _) => notifications++;
+        inventory.Snapshot = new HardwareSnapshot("Local inventory", "fixture-after-close", "fixture-board", [new PhysicalDisk("late-model", "1073741824", "SCSI", "fixture-after-close-serial")], DiskEnumerationResult.Succeeded);
+        inventory.Arm();
+        var entered = inventory.Entered;
+        model.ReadInventoryCommand.Execute(null);
+        await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        var beforeClose = notifications;
+
+        model.Dispose();
+        inventory.Release();
+        await Wait(model.Operation);
+
+        Assert.Equal(beforeClose, notifications);
+        Assert.Equal(serial, model.Disks[0].Serial);
+        Assert.Equal("kept-model", model.Disks[0].Model);
+        Assert.DoesNotContain("fixture-after-close", model.InventoryDeviceId);
+        Assert.Equal(0, model.LiveCancellationSources);
+        model.Dispose();
+        Assert.Equal(0, model.LiveCancellationSources);
+    }
+
+    private static async Task Complete(GateInventory inventory, MainWindowViewModel model)
+    {
+        inventory.Arm();
+        var entered = inventory.Entered;
+        model.ReadInventoryCommand.Execute(null);
+        await entered.WaitAsync(TimeSpan.FromSeconds(5));
+        inventory.Release();
+        await Wait(model.Operation);
     }
 
     private static MainWindowViewModel Create(
@@ -567,9 +878,10 @@ public class MainWindowViewModelTests
 
         public int Calls { get; private set; }
 
-        public HardwareSnapshot Read()
+        public HardwareSnapshot Read(CancellationToken cancellationToken = default)
         {
             Calls++;
+            cancellationToken.ThrowIfCancellationRequested();
             if (error is not null) throw error;
             if (read is not null) return read();
             return snapshot!;
@@ -591,12 +903,45 @@ public class MainWindowViewModelTests
 
         public int Calls { get; private set; }
 
-        public HardwareSnapshot Read()
+        public HardwareSnapshot Read(CancellationToken cancellationToken = default)
         {
             Calls++;
+            cancellationToken.ThrowIfCancellationRequested();
             started.TrySetResult();
             gate.Wait();
             return snapshot;
+        }
+    }
+
+    private sealed class GateInventory : IHardwareInventory
+    {
+        private TaskCompletionSource entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public HardwareSnapshot Snapshot { get; set; } = new("Local inventory", "fixture-device", "fixture-board", [new PhysicalDisk("fixture-model", "1073741824", "SCSI", "fixture-disk")], DiskEnumerationResult.Succeeded);
+
+        public bool ObserveCancellation { get; set; }
+
+        public int Calls { get; private set; }
+
+        public Task Entered => entered.Task;
+
+        public void Arm()
+        {
+            entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
+
+        public void Release() => release.TrySetResult();
+
+        public HardwareSnapshot Read(CancellationToken cancellationToken = default)
+        {
+            Calls++;
+            cancellationToken.ThrowIfCancellationRequested();
+            entered.TrySetResult();
+            release.Task.GetAwaiter().GetResult();
+            if (ObserveCancellation) cancellationToken.ThrowIfCancellationRequested();
+            return Snapshot;
         }
     }
 

@@ -12,22 +12,24 @@ public sealed class WindowsInventory : IHardwareInventory
 
     public WindowsInventory(IWmiQuery queries) => this.queries = queries ?? throw new ArgumentNullException(nameof(queries));
 
-    public HardwareSnapshot Read()
+    public HardwareSnapshot Read(CancellationToken cancellationToken = default)
     {
-        var (disks, enumeration) = ReadDisks();
-        return new HardwareSnapshot(
-            "Local inventory",
-            ReadField("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID"),
-            ReadField("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber"),
-            disks,
-            enumeration);
+        cancellationToken.ThrowIfCancellationRequested();
+        var (disks, enumeration) = ReadDisks(cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var deviceId = ReadField("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID", cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        var boardId = ReadField("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber", cancellationToken);
+        cancellationToken.ThrowIfCancellationRequested();
+        return new HardwareSnapshot("Local inventory", deviceId, boardId, disks, enumeration);
     }
 
-    private string ReadField(string query, string field)
+    private string ReadField(string query, string field, CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            foreach (var value in queries.Read(query, field))
+            foreach (var value in queries.Read(query, field, cancellationToken))
             {
                 var trimmed = value?.Trim();
                 if (!string.IsNullOrWhiteSpace(trimmed)) return trimmed;
@@ -44,14 +46,17 @@ public sealed class WindowsInventory : IHardwareInventory
         }
     }
 
-    private (IReadOnlyList<PhysicalDisk> Disks, DiskEnumerationResult Enumeration) ReadDisks()
+    private (IReadOnlyList<PhysicalDisk> Disks, DiskEnumerationResult Enumeration) ReadDisks(CancellationToken cancellationToken)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            var rows = queries.ReadRows("SELECT Model, Size, InterfaceType, SerialNumber FROM Win32_DiskDrive", DiskFields);
+            var rows = queries.ReadRows("SELECT Model, Size, InterfaceType, SerialNumber FROM Win32_DiskDrive", DiskFields, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
             var disks = new PhysicalDisk[rows.Count];
             for (var index = 0; index < rows.Count; index++)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 var row = rows[index];
                 disks[index] = new PhysicalDisk(
                     Normalize(Value(row, "Model")),

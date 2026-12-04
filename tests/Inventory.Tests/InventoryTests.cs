@@ -236,6 +236,77 @@ public class InventoryTests
         Assert.NotNull(inventory);
     }
 
+    [Fact]
+    public void CancellationBeforeAQueryDoesNotCallWmi()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var query = new CountingQuery();
+
+        Assert.Throws<OperationCanceledException>(() => new WindowsInventory(query).Read(source.Token));
+
+        Assert.Equal(0, query.FieldReads);
+        Assert.Equal(0, query.RowReads);
+    }
+
+    [Fact]
+    public void CancellationBetweenQueriesSkipsTheMachineFields()
+    {
+        using var source = new CancellationTokenSource();
+        var seen = 0;
+        var query = new CallbackQuery(
+            (_, _, _) => throw new InvalidOperationException("machine field was read after cancellation"),
+            (_, _, _) =>
+            {
+                return new RowList(
+                [
+                    Disk("fixture-serial-a", "model-a", "1024", "SCSI"),
+                    Disk("fixture-serial-b", "model-b", "2048", "USB")
+                ], index =>
+                {
+                    seen++;
+                    if (index == 1) source.Cancel();
+                });
+            });
+
+        Assert.Throws<OperationCanceledException>(() => new WindowsInventory(query).Read(source.Token));
+
+        Assert.Equal(2, seen);
+    }
+
+    [Fact]
+    public void CancellationDuringRowProcessingStopsBeforeTheNextDisk()
+    {
+        using var source = new CancellationTokenSource();
+        var seen = 0;
+        var query = new CallbackQuery(
+            (_, _, _) => throw new InvalidOperationException("machine field was read during row cancellation"),
+            (_, _, _) => new RowList(
+            [
+                Disk("fixture-serial-a", "model-a", "1024", "SCSI"),
+                Disk("fixture-serial-b", "model-b", "2048", "USB")
+            ], _ =>
+            {
+                seen++;
+                source.Cancel();
+            }));
+
+        Assert.Throws<OperationCanceledException>(() => new WindowsInventory(query).Read(source.Token));
+
+        Assert.Equal(1, seen);
+    }
+
+    [Fact]
+    public void CancelledSystemQueryDoesNotStartASearch()
+    {
+        using var source = new CancellationTokenSource();
+        source.Cancel();
+        var query = new SystemWmiQuery();
+
+        Assert.Throws<OperationCanceledException>(() => query.Read("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID", source.Token));
+        Assert.Throws<OperationCanceledException>(() => query.ReadRows("SELECT Model FROM Win32_DiskDrive", ["Model"], source.Token));
+    }
+
     private static IReadOnlyDictionary<string, string?> Disk(string? serial, string? model, string? size, string? interfaceType) =>
         new Dictionary<string, string?>
         {
@@ -263,9 +334,74 @@ public class InventoryTests
             this.rows = rows;
         }
 
-        public IReadOnlyList<string?> Read(string query, string field) => read(query, field);
+        public IReadOnlyList<string?> Read(string query, string field, CancellationToken cancellationToken = default) => read(query, field);
 
-        public IReadOnlyList<IReadOnlyDictionary<string, string?>> ReadRows(string query, IReadOnlyList<string> fields) =>
+        public IReadOnlyList<IReadOnlyDictionary<string, string?>> ReadRows(string query, IReadOnlyList<string> fields, CancellationToken cancellationToken = default) =>
             rows(query, fields);
+    }
+
+    private sealed class CountingQuery : IWmiQuery
+    {
+        public int FieldReads { get; private set; }
+        public int RowReads { get; private set; }
+
+        public IReadOnlyList<string?> Read(string query, string field, CancellationToken cancellationToken = default)
+        {
+            FieldReads++;
+            return [];
+        }
+
+        public IReadOnlyList<IReadOnlyDictionary<string, string?>> ReadRows(string query, IReadOnlyList<string> fields, CancellationToken cancellationToken = default)
+        {
+            RowReads++;
+            return [];
+        }
+    }
+
+    private sealed class CallbackQuery : IWmiQuery
+    {
+        private readonly Func<string, string, CancellationToken, IReadOnlyList<string?>> read;
+        private readonly Func<string, IReadOnlyList<string>, CancellationToken, IReadOnlyList<IReadOnlyDictionary<string, string?>>> rows;
+
+        public CallbackQuery(
+            Func<string, string, CancellationToken, IReadOnlyList<string?>> read,
+            Func<string, IReadOnlyList<string>, CancellationToken, IReadOnlyList<IReadOnlyDictionary<string, string?>>> rows)
+        {
+            this.read = read;
+            this.rows = rows;
+        }
+
+        public IReadOnlyList<string?> Read(string query, string field, CancellationToken cancellationToken = default) =>
+            read(query, field, cancellationToken);
+
+        public IReadOnlyList<IReadOnlyDictionary<string, string?>> ReadRows(string query, IReadOnlyList<string> fields, CancellationToken cancellationToken = default) =>
+            rows(query, fields, cancellationToken);
+    }
+
+    private sealed class RowList : IReadOnlyList<IReadOnlyDictionary<string, string?>>
+    {
+        private readonly IReadOnlyList<IReadOnlyDictionary<string, string?>> rows;
+        private readonly Action<int> onIndex;
+
+        public RowList(IReadOnlyList<IReadOnlyDictionary<string, string?>> rows, Action<int> onIndex)
+        {
+            this.rows = rows;
+            this.onIndex = onIndex;
+        }
+
+        public int Count => rows.Count;
+
+        public IReadOnlyDictionary<string, string?> this[int index]
+        {
+            get
+            {
+                onIndex(index);
+                return rows[index];
+            }
+        }
+
+        public IEnumerator<IReadOnlyDictionary<string, string?>> GetEnumerator() => rows.GetEnumerator();
+
+        System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
     }
 }

@@ -24,6 +24,7 @@
         <Button Command="{Binding SaveProfileCommand}">Save profile</Button>
         <Button Command="{Binding LoadProfileCommand}">Load profile</Button>
         <Button Command="{Binding RunTestClientCommand}">Run test client</Button>
+        <Button Command="{Binding CancelOperationCommand}">Cancel</Button>
       </WrapPanel>
     </StackPanel>
     <Border DockPanel.Dock="Bottom" Margin="0,16,0,0" Padding="12,10" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
@@ -50,6 +51,7 @@
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Hardware inventory"/>
             <TextBlock Style="{StaticResource CardSubtitle}" Text="Read-only · Masked"/>
+            <TextBlock Style="{StaticResource EmptyState}" AutomationProperties.AutomationId="InventoryStale" Text="This inventory may be out of date." Visibility="{Binding InventoryStale, Converter={StaticResource ShowWhenTrue}}"/>
           </StackPanel>
           <Grid>
             <TextBlock Style="{StaticResource EmptyState}" Text="No inventory has been read." Visibility="{Binding HasInventory, Converter={StaticResource ShowWhenFalse}}"/>

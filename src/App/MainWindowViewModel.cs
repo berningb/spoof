@@ -3,8 +3,15 @@ using System.Windows.Input;
 
 namespace HardwareIdentityLab;
 
-public sealed class MainWindowViewModel : INotifyPropertyChanged
+public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 {
+    private enum OperationKind
+    {
+        None,
+        Inventory,
+        Synchronous
+    }
+
     private static readonly string[] KnownProfileErrors =
     [
         "Malformed profile JSON",
@@ -12,18 +19,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         "Profile exceeds size limit"
     ];
 
+    private readonly object gate = new();
     private readonly IHardwareInventory inventory;
     private readonly IProfileGenerator profiles;
     private readonly IProfileStore store;
     private readonly IFileDialogService dialogs;
     private readonly ICooperatingTestClient testClient;
-    private readonly RelayCommand readInventoryCommand;
+    private readonly AsyncRelayCommand readInventoryCommand;
     private readonly RelayCommand generateProfileCommand;
     private readonly RelayCommand saveProfileCommand;
     private readonly RelayCommand loadProfileCommand;
     private readonly RelayCommand runTestClientCommand;
+    private readonly RelayCommand cancelOperationCommand;
     private string status = "Ready";
     private bool hasInventory;
+    private bool inventoryStale;
     private string inventoryDeviceId = "";
     private string inventoryBoardId = "";
     private string diskStatus = "";
@@ -38,6 +48,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private bool hasTestClientResult;
     private string testClientResult = "";
     private int busy;
+    private int disposedFlag;
+    private int operationId;
+    private int finishedOperationId;
+    private int liveCancellationSources;
+    private bool resultPublished;
+    private OperationKind operationKind;
+    private CancellationTokenSource? operationCts;
     private Task operation = Task.CompletedTask;
 
     public MainWindowViewModel(
@@ -52,18 +69,25 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.testClient = testClient ?? throw new ArgumentNullException(nameof(testClient));
-        readInventoryCommand = new RelayCommand(BeginInventoryRead, Available);
+        readInventoryCommand = new AsyncRelayCommand(BeginInventoryRead, Available);
         generateProfileCommand = new RelayCommand(GenerateProfile, Available);
         saveProfileCommand = new RelayCommand(SaveProfile, Available);
         loadProfileCommand = new RelayCommand(LoadProfile, Available);
         runTestClientCommand = new RelayCommand(RunTestClient, Available);
+        cancelOperationCommand = new RelayCommand(CancelOperation, CanCancel);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
 
+    internal Action<CancellationTokenSource>? BeforeInventoryWork { get; set; }
+
+    internal int LiveCancellationSources => Volatile.Read(ref liveCancellationSources);
+
     public string Status => status;
 
     public bool HasInventory => hasInventory;
+
+    public bool InventoryStale => inventoryStale;
 
     public string InventoryDeviceId => inventoryDeviceId;
 
@@ -103,58 +127,237 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public ICommand RunTestClientCommand => runTestClientCommand;
 
-    private bool Available() => Volatile.Read(ref busy) == 0;
+    public ICommand CancelOperationCommand => cancelOperationCommand;
 
-    private bool TryEnter()
+    public void Dispose()
     {
-        if (Interlocked.CompareExchange(ref busy, 1, 0) != 0) return false;
+        CancellationTokenSource? source;
+        lock (gate)
+        {
+            if (disposedFlag != 0) return;
+            disposedFlag = 1;
+            source = operationCts;
+        }
+
+        try
+        {
+            source?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+    }
+
+    private bool Available()
+    {
+        lock (gate) return disposedFlag == 0 && busy == 0;
+    }
+
+    private bool CanCancel()
+    {
+        lock (gate)
+        {
+            return disposedFlag == 0
+                && busy != 0
+                && operationKind == OperationKind.Inventory
+                && operationCts is not null
+                && !operationCts.IsCancellationRequested
+                && !resultPublished;
+        }
+    }
+
+    private bool TryEnter(OperationKind kind)
+    {
+        lock (gate)
+        {
+            if (disposedFlag != 0 || busy != 0) return false;
+            busy = 1;
+            operationKind = kind;
+            resultPublished = false;
+        }
+
         RaiseCanExecuteChanged();
         return true;
     }
 
     private void Exit()
     {
-        Interlocked.Exchange(ref busy, 0);
-        RaiseCanExecuteChanged();
+        var restore = false;
+        lock (gate)
+        {
+            operationKind = OperationKind.None;
+            busy = 0;
+            restore = disposedFlag == 0;
+        }
+
+        if (restore) RaiseCanExecuteChanged();
     }
 
     private void RaiseCanExecuteChanged()
     {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
         readInventoryCommand.RaiseCanExecuteChanged();
         generateProfileCommand.RaiseCanExecuteChanged();
         saveProfileCommand.RaiseCanExecuteChanged();
         loadProfileCommand.RaiseCanExecuteChanged();
         runTestClientCommand.RaiseCanExecuteChanged();
+        cancelOperationCommand.RaiseCanExecuteChanged();
     }
 
-    private void BeginInventoryRead()
+    private Task BeginInventoryRead()
     {
-        if (!TryEnter()) return;
-        operation = ReadInventoryAsync();
-    }
+        var source = new CancellationTokenSource();
+        if (!TryEnter(OperationKind.Inventory))
+        {
+            source.Dispose();
+            return Task.CompletedTask;
+        }
 
-    private async Task ReadInventoryAsync()
-    {
+        var id = 0;
+        lock (gate)
+        {
+            operationCts = source;
+            id = ++operationId;
+            Interlocked.Increment(ref liveCancellationSources);
+        }
+
+        RaiseCanExecuteChanged();
         try
         {
+            BeforeInventoryWork?.Invoke(source);
+            operation = ReadInventoryAsync(id, source);
+            return operation;
+        }
+        catch
+        {
+            Finish(id, source);
+            throw;
+        }
+    }
+
+    private async Task ReadInventoryAsync(int id, CancellationTokenSource source)
+    {
+        var token = source.Token;
+        try
+        {
+            if (Discarded(id)) return;
+            if (token.IsCancellationRequested)
+            {
+                NoteCancelled(id);
+                return;
+            }
+
             SetStatus("Reading local inventory...");
-            var snapshot = await Task.Run(() => inventory.Read());
+            HardwareSnapshot snapshot;
+            try
+            {
+                snapshot = await Task.Run(() => inventory.Read(token), token);
+            }
+            catch (OperationCanceledException)
+            {
+                NoteCancelled(id);
+                return;
+            }
+            catch (Exception)
+            {
+                NoteFailed(id, token);
+                return;
+            }
+
+            var publish = false;
+            lock (gate)
+            {
+                publish = disposedFlag == 0 && id == operationId && !token.IsCancellationRequested;
+                if (publish) resultPublished = true;
+            }
+
+            if (!publish)
+            {
+                NoteCancelled(id);
+                return;
+            }
+
             ApplyInventory(InventoryPresentation.Present(snapshot));
             SetStatus("Read-only inventory; selected lab profile unchanged.");
         }
-        catch (Exception)
-        {
-            SetStatus("Inventory read failed.");
-        }
         finally
         {
-            Exit();
+            Finish(id, source);
         }
+    }
+
+    private void CancelOperation()
+    {
+        int id;
+        lock (gate)
+        {
+            if (disposedFlag != 0 || busy == 0 || operationKind != OperationKind.Inventory || resultPublished) return;
+            if (operationCts is null || operationCts.IsCancellationRequested) return;
+            operationCts.Cancel();
+            id = operationId;
+        }
+
+        NoteCancelled(id);
+        cancelOperationCommand.RaiseCanExecuteChanged();
+    }
+
+    private void Finish(int id, CancellationTokenSource source)
+    {
+        var restore = false;
+        lock (gate)
+        {
+            if (id == finishedOperationId || id != operationId) return;
+            finishedOperationId = id;
+            if (ReferenceEquals(operationCts, source)) operationCts = null;
+            operationKind = OperationKind.None;
+            resultPublished = false;
+            busy = 0;
+            restore = disposedFlag == 0;
+        }
+
+        source.Dispose();
+        Interlocked.Decrement(ref liveCancellationSources);
+        if (restore) RaiseCanExecuteChanged();
+    }
+
+    private bool Discarded(int id)
+    {
+        lock (gate) return disposedFlag != 0 || id != operationId;
+    }
+
+    private void NoteCancelled(int id)
+    {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
+        lock (gate)
+        {
+            if (disposedFlag != 0 || id != operationId) return;
+        }
+
+        if (hasInventory) SetStale(true);
+        SetStatus("Inventory read cancelled.");
+    }
+
+    private void NoteFailed(int id, CancellationToken token)
+    {
+        if (token.IsCancellationRequested)
+        {
+            NoteCancelled(id);
+            return;
+        }
+
+        if (Volatile.Read(ref disposedFlag) != 0) return;
+        lock (gate)
+        {
+            if (disposedFlag != 0 || id != operationId || token.IsCancellationRequested) return;
+        }
+
+        if (hasInventory) SetStale(true);
+        SetStatus("Inventory read failed.");
     }
 
     private void GenerateProfile()
     {
-        if (!TryEnter()) return;
+        if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
             ApplyProfile(profiles.Generate("Lab profile"));
@@ -168,7 +371,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void SaveProfile()
     {
-        if (!TryEnter()) return;
+        if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
             if (selectedProfile is null)
@@ -197,7 +400,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void LoadProfile()
     {
-        if (!TryEnter()) return;
+        if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
             var path = dialogs.SelectOpenPath();
@@ -220,7 +423,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void RunTestClient()
     {
-        if (!TryEnter()) return;
+        if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
             if (selectedProfile is null)
@@ -242,16 +445,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     private void ApplyInventory(PresentedInventory presented)
     {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
         hasInventory = true;
         inventoryDeviceId = presented.DeviceId;
         inventoryBoardId = presented.BoardId;
         diskStatus = presented.DiskStatus;
         disks = presented.Disks;
+        SetStale(false);
         Notify(nameof(HasInventory), nameof(InventoryDeviceId), nameof(InventoryBoardId), nameof(DiskStatus), nameof(Disks));
     }
 
     private void ApplyProfile(Identity profile)
     {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
+        var changed = selectedProfile != profile;
         selectedProfile = profile;
         hasProfile = true;
         profileLabel = profile.Label;
@@ -259,6 +466,13 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         profileBoardId = profile.BoardId;
         profileDiskId = profile.DiskId;
         profileValidation = Profiles.Valid(profile) ? "Valid synthetic profile" : "Invalid lab profile";
+        if (changed && hasTestClientResult)
+        {
+            hasTestClientResult = false;
+            testClientResult = "";
+            Notify(nameof(HasTestClientResult), nameof(TestClientResult));
+        }
+
         Notify(
             nameof(SelectedProfile),
             nameof(HasProfile),
@@ -269,17 +483,30 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             nameof(ProfileValidation));
     }
 
-    private void SetStatus(string value) => Set(ref status, value, nameof(Status));
+    private void SetStale(bool value)
+    {
+        if (Volatile.Read(ref disposedFlag) != 0 || inventoryStale == value) return;
+        inventoryStale = value;
+        PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(nameof(InventoryStale)));
+    }
+
+    private void SetStatus(string value)
+    {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
+        Set(ref status, value, nameof(Status));
+    }
 
     private void Set<T>(ref T field, T value, string name)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
+        if (Volatile.Read(ref disposedFlag) != 0) return;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     private void Notify(params string[] names)
     {
+        if (Volatile.Read(ref disposedFlag) != 0) return;
         foreach (var name in names)
             PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }

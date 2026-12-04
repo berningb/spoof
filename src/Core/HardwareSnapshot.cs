@@ -17,5 +17,5 @@ public sealed record HardwareSnapshot(
 
 public interface IHardwareInventory
 {
-    HardwareSnapshot Read();
+    HardwareSnapshot Read(CancellationToken cancellationToken = default);
 }
