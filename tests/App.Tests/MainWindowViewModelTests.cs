@@ -10,7 +10,12 @@ public class MainWindowViewModelTests
         var model = Create();
 
         Assert.Equal("Ready", model.Status);
-        Assert.Equal("", model.Output);
+        Assert.False(model.HasInventory);
+        Assert.Empty(model.Disks);
+        Assert.Equal("", model.DiskStatus);
+        Assert.False(model.HasProfile);
+        Assert.False(model.HasTestClientResult);
+        Assert.Equal("", model.TestClientResult);
         Assert.Null(model.SelectedProfile);
         Assert.True(model.ReadInventoryCommand.CanExecute(null));
         Assert.True(model.GenerateProfileCommand.CanExecute(null));
@@ -26,27 +31,31 @@ public class MainWindowViewModelTests
         [
             new PhysicalDisk("Model A", "1073741824", "SCSI", "fixture-serial-a"),
             new PhysicalDisk("Model B", "2147483648", "USB", "fixture-serial-b")
-        ]));
+        ], DiskEnumerationResult.Succeeded));
         var model = Create(inventory);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var generated = model.Output;
+        Assert.NotNull(selected);
 
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
 
         Assert.Same(selected, model.SelectedProfile);
+        Assert.Equal(selected.DeviceId, model.ProfileDeviceId);
+        Assert.Equal(selected.DiskId, model.ProfileDiskId);
+        Assert.Equal("Valid synthetic profile", model.ProfileValidation);
         Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
-        Assert.NotEqual(generated, model.Output);
-        Assert.Contains("Model A", model.Output);
-        Assert.Contains("Model B", model.Output);
-        Assert.True(model.Output.IndexOf("Model A", StringComparison.Ordinal) < model.Output.IndexOf("Model B", StringComparison.Ordinal));
-        Assert.Contains(IdentityPresentation.HiddenValue, model.Output);
-        Assert.DoesNotContain("fixture-device", model.Output);
-        Assert.DoesNotContain("fixture-board", model.Output);
-        Assert.DoesNotContain("fixture-serial-a", model.Output);
-        Assert.DoesNotContain("fixture-serial-b", model.Output);
-        Assert.Contains("\"Synthetic\": false", model.Output);
+        Assert.True(model.HasInventory);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.InventoryDeviceId);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.InventoryBoardId);
+        Assert.Equal("2 physical disks enumerated.", model.DiskStatus);
+        Assert.Equal(new[] { "Physical disk 1", "Physical disk 2" }, model.Disks.Select(disk => disk.PositionLabel).ToArray());
+        Assert.Equal(new[] { "Model A", "Model B" }, model.Disks.Select(disk => disk.Model).ToArray());
+        Assert.All(model.Disks, disk => Assert.Equal(IdentityPresentation.HiddenValue, disk.Serial));
+        Assert.DoesNotContain("fixture-device", model.InventoryDeviceId);
+        Assert.DoesNotContain("fixture-serial-a", model.Disks[0].Serial);
+        Assert.DoesNotContain("fixture-serial-b", model.Disks[1].Serial);
+        Assert.False(model.HasTestClientResult);
         Assert.True(model.ReadInventoryCommand.CanExecute(null));
     }
 
@@ -57,16 +66,19 @@ public class MainWindowViewModelTests
         var model = Create(inventory);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var output = model.Output;
+        var profileDevice = model.ProfileDeviceId;
 
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
 
         Assert.Same(selected, model.SelectedProfile);
-        Assert.Equal(output, model.Output);
+        Assert.Equal(profileDevice, model.ProfileDeviceId);
+        Assert.False(model.HasInventory);
+        Assert.Empty(model.Disks);
         Assert.Equal("Inventory read failed.", model.Status);
         Assert.DoesNotContain("fixture-wmi-secret", model.Status);
-        Assert.DoesNotContain("fixture-wmi-secret", model.Output);
+        Assert.DoesNotContain("fixture-wmi-secret", model.ProfileDeviceId);
+        Assert.DoesNotContain("fixture-wmi-secret", model.DiskStatus);
     }
 
     [Fact]
@@ -75,16 +87,20 @@ public class MainWindowViewModelTests
         var inventory = new ScriptedInventory(new HardwareSnapshot("Local inventory", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Unavailable",
         [
             new PhysicalDisk("fixture-model", "Unavailable", "SCSI", "   ")
-        ]));
+        ], DiskEnumerationResult.Succeeded));
         var model = Create(inventory);
 
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
 
         Assert.Null(model.SelectedProfile);
-        Assert.Contains("Unavailable", model.Output);
-        Assert.Contains(IdentityPresentation.HiddenValue, model.Output);
-        Assert.DoesNotContain("LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", model.Output);
+        Assert.False(model.HasProfile);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.InventoryDeviceId);
+        Assert.Equal("Unavailable", model.InventoryBoardId);
+        Assert.Equal("fixture-model", Assert.Single(model.Disks).Model);
+        Assert.Equal("Unavailable", model.Disks[0].Serial);
+        Assert.Equal("Unavailable", model.Disks[0].Capacity);
+        Assert.DoesNotContain("LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", model.InventoryDeviceId);
         Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
     }
 
@@ -99,10 +115,12 @@ public class MainWindowViewModelTests
         Assert.NotNull(selected);
         Assert.True(selected.Synthetic);
         Assert.Equal("Synthetic profile selected.", model.Status);
-        Assert.Contains(selected.DeviceId, model.Output);
-        Assert.Contains(selected.BoardId, model.Output);
-        Assert.Contains(selected.DiskId, model.Output);
-        Assert.Contains("\"Synthetic\": true", model.Output);
+        Assert.True(model.HasProfile);
+        Assert.Equal(selected.DeviceId, model.ProfileDeviceId);
+        Assert.Equal(selected.BoardId, model.ProfileBoardId);
+        Assert.Equal(selected.DiskId, model.ProfileDiskId);
+        Assert.Equal("Valid synthetic profile", model.ProfileValidation);
+        Assert.False(model.HasInventory);
     }
 
     [Fact]
@@ -130,7 +148,8 @@ public class MainWindowViewModelTests
             Assert.Equal(selected.DeviceId, model.SelectedProfile.DeviceId);
             Assert.Equal(selected.BoardId, model.SelectedProfile.BoardId);
             Assert.Equal(selected.DiskId, model.SelectedProfile.DiskId);
-            Assert.Contains(selected.DeviceId, model.Output);
+            Assert.Equal(selected.DeviceId, model.ProfileDeviceId);
+            Assert.Equal("Valid synthetic profile", model.ProfileValidation);
         }
         finally
         {
@@ -166,14 +185,14 @@ public class MainWindowViewModelTests
         var model = Create(dialogs: dialogs, store: store);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var output = model.Output;
+        var profileDevice = model.ProfileDeviceId;
         var status = model.Status;
         dialogs.OpenResults.Enqueue(null);
 
         model.LoadProfileCommand.Execute(null);
 
         Assert.Same(selected, model.SelectedProfile);
-        Assert.Equal(output, model.Output);
+        Assert.Equal(profileDevice, model.ProfileDeviceId);
         Assert.Equal(status, model.Status);
         Assert.Equal(0, store.LoadCalls);
     }
@@ -191,14 +210,15 @@ public class MainWindowViewModelTests
         {
             model.GenerateProfileCommand.Execute(null);
             var selected = model.SelectedProfile;
-            var output = model.Output;
+            var profileDevice = model.ProfileDeviceId;
             File.WriteAllText(path, contents == "oversized" ? new string('x', 65537) : contents);
             dialogs.OpenResults.Enqueue(path);
 
             model.LoadProfileCommand.Execute(null);
 
             Assert.Same(selected, model.SelectedProfile);
-            Assert.Equal(output, model.Output);
+            Assert.Equal(profileDevice, model.ProfileDeviceId);
+            Assert.Equal("Valid synthetic profile", model.ProfileValidation);
             Assert.Equal(expectedStatus, model.Status);
         }
         finally
@@ -215,7 +235,7 @@ public class MainWindowViewModelTests
         var model = Create(dialogs: dialogs, store: store);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var output = model.Output;
+        var profileDevice = model.ProfileDeviceId;
         dialogs.SaveResults.Enqueue("fixture-save.json");
         store.SaveError = new IOException("fixture-secret-path");
 
@@ -224,7 +244,7 @@ public class MainWindowViewModelTests
         Assert.Equal("Synthetic profile could not be saved.", model.Status);
         Assert.DoesNotContain("fixture-secret-path", model.Status);
         Assert.Same(selected, model.SelectedProfile);
-        Assert.Equal(output, model.Output);
+        Assert.Equal(profileDevice, model.ProfileDeviceId);
 
         dialogs.OpenResults.Enqueue("fixture-load.json");
         store.LoadError = new IOException("fixture-secret-path");
@@ -232,8 +252,9 @@ public class MainWindowViewModelTests
 
         Assert.Equal("Synthetic profile could not be loaded.", model.Status);
         Assert.DoesNotContain("fixture-secret-path", model.Status);
+        Assert.DoesNotContain("fixture-secret-path", model.ProfileDeviceId);
         Assert.Same(selected, model.SelectedProfile);
-        Assert.Equal(output, model.Output);
+        Assert.Equal(profileDevice, model.ProfileDeviceId);
     }
 
     [Fact]
@@ -261,7 +282,9 @@ public class MainWindowViewModelTests
         model.RunTestClientCommand.Execute(null);
 
         Assert.Same(selected, model.SelectedProfile);
-        Assert.Equal(TestClient.Describe(new SyntheticProvider(selected)), model.Output);
+        Assert.Equal(TestClient.Describe(new SyntheticProvider(selected)), model.TestClientResult);
+        Assert.True(model.HasTestClientResult);
+        Assert.Equal(selected.DeviceId, model.ProfileDeviceId);
         Assert.Equal("Cooperating in-process test client only.", model.Status);
     }
 
@@ -294,8 +317,97 @@ public class MainWindowViewModelTests
         model.GenerateProfileCommand.Execute(null);
 
         Assert.Contains(nameof(MainWindowViewModel.SelectedProfile), changes);
-        Assert.Contains(nameof(MainWindowViewModel.Output), changes);
+        Assert.Contains(nameof(MainWindowViewModel.ProfileDeviceId), changes);
+        Assert.Contains(nameof(MainWindowViewModel.HasProfile), changes);
+        Assert.Contains(nameof(MainWindowViewModel.ProfileValidation), changes);
         Assert.Contains(nameof(MainWindowViewModel.Status), changes);
+    }
+
+    [Fact]
+    public async Task InventoryAndProfilePresentationsStayIndependent()
+    {
+        var inventory = new ScriptedInventory(new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board",
+        [
+            new PhysicalDisk("Model A", "1073741824", "SCSI", "fixture-serial-a")
+        ], DiskEnumerationResult.Succeeded));
+        var model = Create(inventory, profiles: new ProfileGenerator(), client: new InProcessTestClient());
+
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+        model.GenerateProfileCommand.Execute(null);
+        Assert.True(model.HasInventory);
+        Assert.Equal("Model A", model.Disks[0].Model);
+        var device = model.InventoryDeviceId;
+        var disk = model.Disks[0];
+        model.RunTestClientCommand.Execute(null);
+        var clientText = model.TestClientResult;
+
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+
+        Assert.Equal(device, model.InventoryDeviceId);
+        Assert.Equal(disk, model.Disks[0]);
+        Assert.Equal(clientText, model.TestClientResult);
+        Assert.Equal("Valid synthetic profile", model.ProfileValidation);
+        Assert.True(model.HasProfile);
+        Assert.StartsWith("LAB-", model.ProfileDeviceId);
+    }
+
+    [Fact]
+    public async Task EmptyAndFailedDiskEnumerationStayDistinct()
+    {
+        var empty = new ScriptedInventory(new HardwareSnapshot("Local inventory", "fixture-device", "Unavailable", [], DiskEnumerationResult.Succeeded));
+        var emptyModel = Create(empty);
+        emptyModel.ReadInventoryCommand.Execute(null);
+        await Wait(emptyModel.Operation);
+        Assert.Empty(emptyModel.Disks);
+        Assert.Equal("No physical disks were found.", emptyModel.DiskStatus);
+        Assert.Equal(IdentityPresentation.HiddenValue, emptyModel.InventoryDeviceId);
+
+        var failed = new ScriptedInventory(new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board",
+        [
+            new PhysicalDisk("Model A", "1024", "SCSI", "fixture-serial")
+        ], DiskEnumerationResult.Unavailable));
+        var failedModel = Create(failed);
+        failedModel.ReadInventoryCommand.Execute(null);
+        await Wait(failedModel.Operation);
+        Assert.Empty(failedModel.Disks);
+        Assert.Equal("Disk enumeration unavailable.", failedModel.DiskStatus);
+        Assert.Equal(IdentityPresentation.HiddenValue, failedModel.InventoryBoardId);
+        Assert.DoesNotContain("fixture-serial", failedModel.DiskStatus);
+    }
+
+    [Fact]
+    public async Task InventoryFailureKeepsThePreviousMaskedInventory()
+    {
+        var calls = 0;
+        var inventory = new ScriptedInventory(() =>
+        {
+            calls++;
+            if (calls == 1)
+            {
+                return new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board",
+                [
+                    new PhysicalDisk("Model A", "1073741824", "SCSI", "fixture-serial-a")
+                ], DiskEnumerationResult.Succeeded);
+            }
+            throw new InvalidOperationException("fixture-wmi-secret");
+        });
+        var model = Create(inventory, profiles: new ProfileGenerator());
+        model.GenerateProfileCommand.Execute(null);
+        var profile = model.SelectedProfile;
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+        var serial = model.Disks[0].Serial;
+
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+
+        Assert.Same(profile, model.SelectedProfile);
+        Assert.Equal(serial, model.Disks[0].Serial);
+        Assert.Equal("Model A", model.Disks[0].Model);
+        Assert.Equal("Inventory read failed.", model.Status);
+        Assert.DoesNotContain("fixture-wmi-secret", model.DiskStatus);
     }
 
     [Fact]
@@ -327,7 +439,7 @@ public class MainWindowViewModelTests
         var model = Create(inventory, profiles, store, dialogs, client);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var output = model.Output;
+        var profileDevice = model.ProfileDeviceId;
         profiles.Profile = Profiles.Generate("Lab profile");
         dialogs.SaveResults.Enqueue("fixture-save.json");
         dialogs.OpenResults.Enqueue("fixture-load.json");
@@ -351,7 +463,8 @@ public class MainWindowViewModelTests
             model.RunTestClientCommand.Execute(null);
 
             Assert.Same(selected, model.SelectedProfile);
-            Assert.Equal(output, model.Output);
+            Assert.Equal(profileDevice, model.ProfileDeviceId);
+            Assert.False(model.HasInventory);
             Assert.Equal("Reading local inventory...", model.Status);
             Assert.Equal(1, inventory.Calls);
             Assert.Equal(1, profiles.Calls);
@@ -369,9 +482,10 @@ public class MainWindowViewModelTests
         await Wait(model.Operation);
         Assert.Same(selected, model.SelectedProfile);
         Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
-        Assert.Contains(IdentityPresentation.HiddenValue, model.Output);
-        Assert.DoesNotContain("fixture-device", model.Output);
-        Assert.DoesNotContain("fixture-disk", model.Output);
+        Assert.Equal(IdentityPresentation.HiddenValue, model.InventoryDeviceId);
+        Assert.Equal(IdentityPresentation.HiddenValue, Assert.Single(model.Disks).Serial);
+        Assert.DoesNotContain("fixture-device", model.InventoryDeviceId);
+        Assert.DoesNotContain("fixture-disk", model.Disks[0].Serial);
         Assert.Equal(1, inventory.Calls);
         Assert.True(model.GenerateProfileCommand.CanExecute(null));
     }
@@ -387,7 +501,7 @@ public class MainWindowViewModelTests
         var model = Create(inventory, profiles, dialogs: dialogs);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
-        var output = model.Output;
+        var profileDevice = model.ProfileDeviceId;
         profiles.Profile = Profiles.Generate("Lab profile");
 
         var saving = Task.Run(() => model.SaveProfileCommand.Execute(null));
@@ -398,7 +512,8 @@ public class MainWindowViewModelTests
             model.ReadInventoryCommand.Execute(null);
             model.GenerateProfileCommand.Execute(null);
             Assert.Same(selected, model.SelectedProfile);
-            Assert.Equal(output, model.Output);
+            Assert.Equal(profileDevice, model.ProfileDeviceId);
+            Assert.False(model.HasInventory);
             Assert.Equal(0, inventory.Calls);
             Assert.Equal(1, profiles.Calls);
         }
@@ -436,16 +551,19 @@ public class MainWindowViewModelTests
     }
 
     private static HardwareSnapshot SampleInventory(string device = "fixture-device", string board = "fixture-board", string serial = "fixture-disk") =>
-        new("Local inventory", device, board, [new PhysicalDisk("fixture-model", "1073741824", "SCSI", serial)]);
+        new("Local inventory", device, board, [new PhysicalDisk("fixture-model", "1073741824", "SCSI", serial)], DiskEnumerationResult.Succeeded);
 
     private sealed class ScriptedInventory : IHardwareInventory
     {
         private readonly HardwareSnapshot? snapshot;
         private readonly Exception? error;
+        private readonly Func<HardwareSnapshot>? read;
 
         public ScriptedInventory(HardwareSnapshot snapshot) => this.snapshot = snapshot;
 
         public ScriptedInventory(Exception error) => this.error = error;
+
+        public ScriptedInventory(Func<HardwareSnapshot> read) => this.read = read;
 
         public int Calls { get; private set; }
 
@@ -453,6 +571,7 @@ public class MainWindowViewModelTests
         {
             Calls++;
             if (error is not null) throw error;
+            if (read is not null) return read();
             return snapshot!;
         }
     }

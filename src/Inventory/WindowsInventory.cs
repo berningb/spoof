@@ -12,11 +12,16 @@ public sealed class WindowsInventory : IHardwareInventory
 
     public WindowsInventory(IWmiQuery queries) => this.queries = queries ?? throw new ArgumentNullException(nameof(queries));
 
-    public HardwareSnapshot Read() => new(
-        "Local inventory",
-        ReadField("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID"),
-        ReadField("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber"),
-        ReadDisks());
+    public HardwareSnapshot Read()
+    {
+        var (disks, enumeration) = ReadDisks();
+        return new HardwareSnapshot(
+            "Local inventory",
+            ReadField("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID"),
+            ReadField("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber"),
+            disks,
+            enumeration);
+    }
 
     private string ReadField(string query, string field)
     {
@@ -39,7 +44,7 @@ public sealed class WindowsInventory : IHardwareInventory
         }
     }
 
-    private IReadOnlyList<PhysicalDisk> ReadDisks()
+    private (IReadOnlyList<PhysicalDisk> Disks, DiskEnumerationResult Enumeration) ReadDisks()
     {
         try
         {
@@ -54,15 +59,15 @@ public sealed class WindowsInventory : IHardwareInventory
                     Normalize(Value(row, "InterfaceType")),
                     Normalize(Value(row, "SerialNumber")));
             }
-            return disks;
+            return (disks, DiskEnumerationResult.Succeeded);
         }
         catch (ManagementException)
         {
-            return [UnavailableDisk()];
+            return ([], DiskEnumerationResult.Unavailable);
         }
         catch (UnauthorizedAccessException)
         {
-            return [UnavailableDisk()];
+            return ([], DiskEnumerationResult.Unavailable);
         }
     }
 
@@ -75,5 +80,4 @@ public sealed class WindowsInventory : IHardwareInventory
         return string.IsNullOrWhiteSpace(trimmed) ? "Unavailable" : trimmed;
     }
 
-    private static PhysicalDisk UnavailableDisk() => new("Unavailable", "Unavailable", "Unavailable", "Unavailable");
 }

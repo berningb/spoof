@@ -23,8 +23,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private readonly RelayCommand loadProfileCommand;
     private readonly RelayCommand runTestClientCommand;
     private string status = "Ready";
-    private string output = "";
+    private bool hasInventory;
+    private string inventoryDeviceId = "";
+    private string inventoryBoardId = "";
+    private string diskStatus = "";
+    private IReadOnlyList<PresentedDisk> disks = [];
     private Identity? selectedProfile;
+    private bool hasProfile;
+    private string profileLabel = "";
+    private string profileDeviceId = "";
+    private string profileBoardId = "";
+    private string profileDiskId = "";
+    private string profileValidation = "";
+    private bool hasTestClientResult;
+    private string testClientResult = "";
     private int busy;
     private Task operation = Task.CompletedTask;
 
@@ -51,9 +63,33 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
 
     public string Status => status;
 
-    public string Output => output;
+    public bool HasInventory => hasInventory;
+
+    public string InventoryDeviceId => inventoryDeviceId;
+
+    public string InventoryBoardId => inventoryBoardId;
+
+    public string DiskStatus => diskStatus;
+
+    public IReadOnlyList<PresentedDisk> Disks => disks;
 
     public Identity? SelectedProfile => selectedProfile;
+
+    public bool HasProfile => hasProfile;
+
+    public string ProfileLabel => profileLabel;
+
+    public string ProfileDeviceId => profileDeviceId;
+
+    public string ProfileBoardId => profileBoardId;
+
+    public string ProfileDiskId => profileDiskId;
+
+    public string ProfileValidation => profileValidation;
+
+    public bool HasTestClientResult => hasTestClientResult;
+
+    public string TestClientResult => testClientResult;
 
     internal Task Operation => operation;
 
@@ -103,7 +139,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         {
             SetStatus("Reading local inventory...");
             var snapshot = await Task.Run(() => inventory.Read());
-            SetOutput(InventoryPresentation.Format(snapshot));
+            ApplyInventory(InventoryPresentation.Present(snapshot));
             SetStatus("Read-only inventory; selected lab profile unchanged.");
         }
         catch (Exception)
@@ -121,9 +157,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         if (!TryEnter()) return;
         try
         {
-            var profile = profiles.Generate("Lab profile");
-            SetProfile(profile);
-            SetOutput(IdentityPresentation.Format(profile));
+            ApplyProfile(profiles.Generate("Lab profile"));
             SetStatus("Synthetic profile selected.");
         }
         finally
@@ -170,9 +204,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
             if (path is null) return;
             try
             {
-                var profile = store.Load(path);
-                SetProfile(profile);
-                SetOutput(IdentityPresentation.Format(profile));
+                ApplyProfile(store.Load(path));
                 SetStatus("Synthetic profile loaded.");
             }
             catch (Exception ex)
@@ -197,7 +229,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
                 return;
             }
 
-            SetOutput(testClient.Describe(selectedProfile));
+            hasTestClientResult = true;
+            testClientResult = testClient.Describe(selectedProfile);
+            Notify(nameof(HasTestClientResult), nameof(TestClientResult));
             SetStatus("Cooperating in-process test client only.");
         }
         finally
@@ -206,17 +240,48 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         }
     }
 
+    private void ApplyInventory(PresentedInventory presented)
+    {
+        hasInventory = true;
+        inventoryDeviceId = presented.DeviceId;
+        inventoryBoardId = presented.BoardId;
+        diskStatus = presented.DiskStatus;
+        disks = presented.Disks;
+        Notify(nameof(HasInventory), nameof(InventoryDeviceId), nameof(InventoryBoardId), nameof(DiskStatus), nameof(Disks));
+    }
+
+    private void ApplyProfile(Identity profile)
+    {
+        selectedProfile = profile;
+        hasProfile = true;
+        profileLabel = profile.Label;
+        profileDeviceId = profile.DeviceId;
+        profileBoardId = profile.BoardId;
+        profileDiskId = profile.DiskId;
+        profileValidation = Profiles.Valid(profile) ? "Valid synthetic profile" : "Invalid lab profile";
+        Notify(
+            nameof(SelectedProfile),
+            nameof(HasProfile),
+            nameof(ProfileLabel),
+            nameof(ProfileDeviceId),
+            nameof(ProfileBoardId),
+            nameof(ProfileDiskId),
+            nameof(ProfileValidation));
+    }
+
     private void SetStatus(string value) => Set(ref status, value, nameof(Status));
-
-    private void SetOutput(string value) => Set(ref output, value, nameof(Output));
-
-    private void SetProfile(Identity value) => Set(ref selectedProfile, value, nameof(SelectedProfile));
 
     private void Set<T>(ref T field, T value, string name)
     {
         if (EqualityComparer<T>.Default.Equals(field, value)) return;
         field = value;
         PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
+    }
+
+    private void Notify(params string[] names)
+    {
+        foreach (var name in names)
+            PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     }
 
     private static string DescribeProfileError(Exception exception, string fallback) =>

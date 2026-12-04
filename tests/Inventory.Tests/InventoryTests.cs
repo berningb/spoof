@@ -37,6 +37,7 @@ public class InventoryTests
 
         Assert.Equal("fixture-uuid", result.DeviceId);
         Assert.Equal("fixture-uuid", result.BoardId);
+        Assert.Equal(DiskEnumerationResult.Succeeded, result.DiskEnumeration);
         Assert.Empty(result.Disks);
     }
 
@@ -47,6 +48,7 @@ public class InventoryTests
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
+        Assert.Equal(DiskEnumerationResult.Succeeded, result.DiskEnumeration);
         Assert.Empty(result.Disks);
     }
 
@@ -99,9 +101,8 @@ public class InventoryTests
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        var disk = Assert.Single(result.Disks);
-        Assert.Equal("Unavailable", disk.Serial);
-        Assert.Equal("Unavailable", disk.Model);
+        Assert.Equal(DiskEnumerationResult.Unavailable, result.DiskEnumeration);
+        Assert.Empty(result.Disks);
     }
 
     [Fact]
@@ -113,7 +114,8 @@ public class InventoryTests
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", Assert.Single(result.Disks).Serial);
+        Assert.Equal(DiskEnumerationResult.Unavailable, result.DiskEnumeration);
+        Assert.Empty(result.Disks);
     }
 
     [Fact]
@@ -135,7 +137,8 @@ public class InventoryTests
 
         Assert.Equal("fixture-uuid", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", Assert.Single(result.Disks).Serial);
+        Assert.Equal(DiskEnumerationResult.Unavailable, result.DiskEnumeration);
+        Assert.Empty(result.Disks);
         Assert.Contains("Win32_DiskDrive", diskQuery);
         Assert.Contains("Model", diskQuery);
         Assert.Contains("SerialNumber", diskQuery);

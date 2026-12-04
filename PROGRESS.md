@@ -2,8 +2,8 @@
 - Authored Core, Inventory, WPF App, unit test source and build/test/publish scripts.
 - Local Git is initialized. The remote is https://github.com/berningb/spoof.git. Build outputs, saved profiles, secrets, and raw inventory are not tracked.
 - Release build of src/App/App.csproj succeeded with 0 warnings and 0 errors on .NET SDK 10.0.404.
-- Current Release tests: Core.Tests 22 passed, Inventory.Tests 15 passed, and App.Tests 19 passed, with 0 failed and 0 skipped. The functional baseline section records the earlier Core.Tests run of 13. Milestone 2 recorded Core.Tests 16 and Inventory.Tests 11.
-- Pending: solution file, comparison UI, and cancellation. MVVM, masked presentation, and multiple-disk inventory are in place. The Synthetic flag decides whether an identifier is shown. A LAB prefix alone does not.
+- Current Release tests: Core.Tests 24 passed, Inventory.Tests 15 passed, and App.Tests 22 passed, with 0 failed and 0 skipped. The functional baseline section records the earlier Core.Tests run of 13. Milestone 2 recorded Core.Tests 16 and Inventory.Tests 11. Milestone 4 recorded Core.Tests 22 and App.Tests 19.
+- Pending: solution file and cancellation. Side-by-side presentation is in place. The Synthetic flag decides whether an identifier is shown. A LAB prefix alone does not.
 - No raw hardware identifiers were recorded.
 
 ## Functional baseline
@@ -36,12 +36,21 @@ Verified locally on Windows NT 10.0.26300.0 x64 with .NET SDK 10.0.404. Hardware
 
 ## Milestone 4: Multiple disk enumeration
 - Synthetic profiles stay on Identity, with one DiskId. Existing profile JSON, validation, save, load, and TestClient.Describe are unchanged. Live inventory uses HardwareSnapshot and an ordered PhysicalDisk list. A snapshot is not saved and is not passed to the cooperating client.
-- Disk model, size, interface, and serial come from one Win32_DiskDrive row query. Separate property lists are not zipped together. Presentation keeps that row order. Blank values become Unavailable. A failed disk query becomes one unavailable disk, which is distinct from a query that returns no disks.
+- Disk model, size, interface, and serial come from one Win32_DiskDrive row query. Separate property lists are not zipped together. Presentation keeps that row order. Blank values become Unavailable. Milestone 4 represented a failed disk query as one unavailable disk. Milestone 5 replaces that with an unavailable enumeration and an empty disk list.
 - InventoryPresentation masks device id, board id, and every disk serial. Model, capacity, and interface stay visible. Capacity byte counts are shown in gibibytes. The five-button layout is unchanged.
 - The previous 11 Inventory.Tests asserted a single Identity.DiskId. Those assertions were replaced by 15 HardwareSnapshot tests. Device and board still use the first usable value. Disks are no longer collapsed to one serial. An empty disk query is an empty list. Repeated reads now count 4 single-field reads and 2 row reads. Core.Tests gained a legacy profile test and inventory presentation tests. All 19 App.Tests still pass.
 - scripts/Verify.ps1 exited 0. Release build had 0 warnings and 0 errors. Core.Tests passed 22, Inventory.Tests passed 15, and App.Tests passed 19.
 - Release and published UI checks passed for synthetic visibility, save, reload, the cooperating client, cancellation, malformed, oversized, and non-synthetic rejection, masked inventory, and preservation of the selected profile. Both executables showed 1 disk entry. Identifier fields were only Hidden or Unavailable. No identifier values were recorded. This machine did not show a live multi-disk list, so that presentation is covered by fixture tests.
-- scripts/Publish.ps1 exited 0. Comparison and cancellation remain deferred. Milestone 5 was not started.
+- scripts/Publish.ps1 exited 0. Cancellation remained deferred. Milestone 5 is recorded below.
+
+## Milestone 5: Identity comparison interface
+- MainWindowViewModel keeps four independent slots: masked inventory, the selected synthetic profile, the last cooperating test-client result, and operation status. Reading inventory does not replace the profile or the client result. Generating or loading a profile does not replace the masked inventory. The view model does not keep HardwareSnapshot or raw serials. The previous Output property was removed, and App.Tests assert the separate properties instead.
+- The window shows read-only masked inventory beside the synthetic profile. Inventory lists each physical disk with model, capacity, interface, and a masked serial, and the list scrolls. The profile panel keeps the single-disk contract, shows validation, and states that the profile is available only to the cooperating test client. The five commands and the busy gate are unchanged. There is no identifier matching, substitution, or cancellation.
+- Disk enumeration status is explicit. A successful query with disks says how many were enumerated. A successful query with none says "No physical disks were found." A ManagementException or UnauthorizedAccessException says "Disk enumeration unavailable." and presents no disk. "Physical disk N" is the current result position only.
+- The three Inventory.Tests that expected one fabricated unavailable disk now expect DiskEnumeration Unavailable and an empty list. Core.Tests gained failed-enumeration and position-label tests. App.Tests gained independent presentation, empty and failed enumeration, and inventory-failure preservation coverage. Existing profile JSON and TestClient.Describe are unchanged.
+- scripts/Verify.ps1 exited 0. Release build had 0 warnings and 0 errors. Core.Tests passed 24, Inventory.Tests passed 15, and App.Tests passed 22.
+- Release and published UI checks passed for resize, keyboard tab order through the five buttons, synthetic generation, save, reload, the cooperating client, save and load cancellation, malformed, oversized, and non-synthetic rejection, masked inventory, and preservation of the selected profile. Both executables showed 1 disk entry. Identifier fields were only Hidden or Unavailable. No identifier values were recorded. This machine did not show a live multi-disk list or a live empty or failed enumeration, so those presentations are covered by fixture tests.
+- scripts/Publish.ps1 exited 0. Screenshots in artifacts/milestone5 show the empty state, a synthetic profile, and masked inventory. They are not committed. Milestone 6 was not started.
 
 ## Static review pass
 - Hardened synthetic provider validation, label validation, duplicate-ID rejection and JSON import size/error handling.

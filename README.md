@@ -6,7 +6,7 @@ Verified locally on Windows NT 10.0.26300 x64 with .NET SDK 10.0.404. The reposi
 
 ## Architecture
 
-The App project is the WPF window. `MainWindow` creates the production services and binds to `MainWindowViewModel`. The view model owns status text, output text, the selected synthetic profile, and the five commands. Code-behind stays at startup.
+The App project is the WPF window. `MainWindow` creates the production services and binds to `MainWindowViewModel`. The view model keeps masked inventory, the selected synthetic profile, the cooperating test-client result, and status text as separate state. Code-behind stays at startup.
 
 Core owns the synthetic identity record, profile validation and JSON persistence, presentation masking, and the cooperating test client. Inventory owns read-only WMI access. `WindowsInventory` returns every physical disk from one WMI row query. Tests do not query live hardware.
 
@@ -43,5 +43,6 @@ If script execution is blocked, run the same `dotnet` commands directly. Do not 
 - Milestone 2: testable WMI inventory and masked presentation.
 - Milestone 3: MVVM command bindings, service boundaries, and view model tests.
 - Milestone 4: read-only enumeration of every physical disk.
+- Milestone 5: side-by-side inventory and synthetic profile presentation.
 
-Still deferred: a solution file, an identity comparison view, and cancellation infrastructure.
+Still deferred: a solution file and cancellation infrastructure.
