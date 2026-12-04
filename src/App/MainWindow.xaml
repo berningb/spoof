@@ -97,7 +97,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Request activity"/>
-            <TextBlock Style="{StaticResource CardSubtitle}" TextWrapping="Wrap" Text="Successful counts a response written to the pipe. It does not show that the client received or accepted it."/>
+            <TextBlock Style="{StaticResource CardSubtitle}" TextWrapping="Wrap" Text="Successful counts a response written to the pipe. It does not show that the client received or accepted it. Handling is the server time after the request line is read, including the write attempt."/>
             <TextBlock AutomationProperties.AutomationId="EndpointState" Text="{Binding EndpointState, Mode=OneWay}"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
               <TextBlock Foreground="{StaticResource MutedText}" Text="Received"/>
@@ -120,6 +120,7 @@
                       <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Field, Mode=OneWay}"/>
                       <TextBlock Style="{StaticResource FieldValue}" TextWrapping="Wrap" Text="{Binding Response, Mode=OneWay}"/>
                       <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Status, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" Text="Handling"/>
                       <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Duration, Mode=OneWay}"/>
                     </StackPanel>
                   </DataTemplate>

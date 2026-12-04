@@ -52,9 +52,19 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     private string profileValidation = "";
     private bool hasTestClientResult;
     private string testClientResult = "";
+    private enum EndpointPhase
+    {
+        Stopped,
+        Starting,
+        Listening,
+        Stopping
+    }
+
     private SyntheticProfileEndpoint? endpoint;
+    private SyntheticProfileEndpoint? startingEndpoint;
+    private EndpointPhase endpointPhase;
     private int endpointGeneration;
-    private int endpointStarting;
+    private int startupAborted;
     private int activityPosted;
     private int requestsReceived;
     private int requestsSucceeded;
@@ -154,9 +164,20 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     public ICommand StopEndpointCommand => stopEndpointCommand;
 
+    internal const int ActivityDispatchBatch = 8;
+
     internal Task EndpointSettled { get; private set; } = Task.CompletedTask;
 
     internal ManualResetEventSlim? HoldProfileRead { get; set; }
+
+    internal ManualResetEventSlim? HoldStart { get; set; }
+
+    internal ManualResetEventSlim? HoldBeforePublish { get; set; }
+
+    internal SyntheticProfileEndpoint? StartingEndpoint
+    {
+        get { lock (gate) return startingEndpoint; }
+    }
 
     internal int ProfileReads => Volatile.Read(ref profileReads);
 
@@ -164,12 +185,24 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     public bool EndpointListening
     {
-        get { lock (gate) return endpoint is not null; }
+        get { lock (gate) return endpointPhase == EndpointPhase.Listening; }
     }
 
     public string EndpointState
     {
-        get { lock (gate) return endpoint is null ? "Endpoint stopped." : "Endpoint listening for the current user."; }
+        get
+        {
+            lock (gate)
+            {
+                return endpointPhase switch
+                {
+                    EndpointPhase.Starting => "Endpoint starting.",
+                    EndpointPhase.Listening => "Endpoint listening for the current user.",
+                    EndpointPhase.Stopping => "Endpoint stopping.",
+                    _ => "Endpoint stopped."
+                };
+            }
+        }
     }
 
     public int RequestsReceived
@@ -212,14 +245,17 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     {
         SyntheticProfileEndpoint? current;
         CancellationTokenSource? source;
+        Task settle;
         lock (gate)
         {
             if (disposedFlag != 0) return;
             disposedFlag = 1;
             source = operationCts;
-            current = endpoint;
+            current = endpointPhase == EndpointPhase.Listening ? endpoint : null;
             endpoint = null;
+            startingEndpoint = null;
             endpointGeneration++;
+            settle = EndpointSettled;
         }
 
         try
@@ -230,7 +266,21 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         {
         }
 
-        current?.Dispose();
+        try
+        {
+            current?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        try
+        {
+            settle.Wait(TimeSpan.FromSeconds(5));
+        }
+        catch (Exception)
+        {
+        }
     }
 
     private bool Available()
@@ -536,23 +586,28 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     private bool CanStartEndpoint()
     {
-        lock (gate) return disposedFlag == 0 && endpoint is null && endpointStarting == 0;
+        lock (gate) return disposedFlag == 0 && endpointPhase == EndpointPhase.Stopped;
     }
 
     private bool CanStopEndpoint()
     {
-        lock (gate) return disposedFlag == 0 && endpoint is not null;
+        lock (gate) return disposedFlag == 0 && endpointPhase == EndpointPhase.Listening;
     }
 
     private void BeginStartEndpoint()
     {
         lock (gate)
         {
-            if (disposedFlag != 0 || endpoint is not null || endpointStarting != 0) return;
-            endpointStarting = 1;
+            if (disposedFlag != 0 || endpointPhase != EndpointPhase.Stopped) return;
+            endpointPhase = EndpointPhase.Starting;
+            startupAborted = 0;
+            startingEndpoint = null;
         }
 
+        Notify(nameof(EndpointListening), nameof(EndpointState));
+        SetStatus("Test client endpoint is starting.");
         startEndpointCommand.RaiseCanExecuteChanged();
+        stopEndpointCommand.RaiseCanExecuteChanged();
         EndpointSettled = StartEndpointAsync();
     }
 
@@ -564,8 +619,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         {
             lock (gate)
             {
-                if (disposedFlag != 0) return;
+                if (disposedFlag != 0 || endpointPhase != EndpointPhase.Starting) return;
                 generation = ++endpointGeneration;
+            }
+
+            HoldStart?.Wait(TimeSpan.FromSeconds(3));
+            lock (gate)
+            {
+                if (disposedFlag != 0 || generation != endpointGeneration || endpointPhase != EndpointPhase.Starting)
+                    return;
             }
 
             created = await Task.Run(() => SyntheticProfileEndpoint.Start(
@@ -573,71 +635,181 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
                 record => DeliverRequest(record, generation),
                 endpointPipeName,
                 () => NoteEndpointStopped(created, generation)));
-            if (!created.IsListening)
+            var owned = false;
+            lock (gate)
+            {
+                if (disposedFlag == 0 && generation == endpointGeneration && endpointPhase == EndpointPhase.Starting)
+                {
+                    startingEndpoint = created;
+                    owned = true;
+                }
+            }
+
+            if (!owned)
             {
                 created.Dispose();
-                created = null;
-                SetStatus("Test client endpoint is no longer listening.");
                 return;
             }
 
+            HoldBeforePublish?.Wait(TimeSpan.FromSeconds(3));
+            var listening = false;
+            var release = false;
+            var publishFailure = false;
             lock (gate)
             {
-                if (disposedFlag != 0 || endpoint is not null || generation != endpointGeneration)
+                var stillStarting = disposedFlag == 0 && generation == endpointGeneration && endpointPhase == EndpointPhase.Starting;
+                var aborted = Volatile.Read(ref startupAborted) != 0 || !created.IsListening;
+                if (!stillStarting || aborted)
                 {
-                    created.Dispose();
-                    created = null;
-                    return;
+                    startingEndpoint = null;
+                    release = true;
+                    if (stillStarting)
+                    {
+                        endpointPhase = EndpointPhase.Stopped;
+                        endpointGeneration++;
+                        publishFailure = true;
+                    }
                 }
-
-                endpoint = created;
+                else
+                {
+                    endpoint = created;
+                    startingEndpoint = null;
+                    endpointPhase = EndpointPhase.Listening;
+                    listening = true;
+                }
             }
 
-            Notify(nameof(EndpointListening), nameof(EndpointState));
-            SetStatus("Test client endpoint is listening.");
+            if (release)
+            {
+                try
+                {
+                    created.Dispose();
+                }
+                catch (Exception)
+                {
+                }
+
+                created = null;
+                if (publishFailure)
+                {
+                    Notify(nameof(EndpointListening), nameof(EndpointState));
+                    SetStatus("Test client endpoint could not be started.");
+                }
+            }
+            else if (listening)
+            {
+                Notify(nameof(EndpointListening), nameof(EndpointState));
+                SetStatus("Test client endpoint is listening.");
+            }
         }
         catch (Exception)
         {
-            created?.Dispose();
-            SetStatus("Test client endpoint could not be started.");
+            FinishFailedStart(generation, created);
         }
         finally
         {
-            lock (gate) endpointStarting = 0;
             startEndpointCommand.RaiseCanExecuteChanged();
             stopEndpointCommand.RaiseCanExecuteChanged();
         }
     }
 
+    private void FinishFailedStart(int generation, SyntheticProfileEndpoint? created)
+    {
+        var publish = false;
+        lock (gate)
+        {
+            startingEndpoint = null;
+            if (disposedFlag == 0 && generation != 0 && generation == endpointGeneration && endpointPhase == EndpointPhase.Starting)
+            {
+                endpointPhase = EndpointPhase.Stopped;
+                endpointGeneration++;
+                publish = true;
+            }
+        }
+
+        try
+        {
+            created?.Dispose();
+        }
+        catch (Exception)
+        {
+        }
+
+        if (!publish) return;
+        Notify(nameof(EndpointListening), nameof(EndpointState));
+        SetStatus("Test client endpoint could not be started.");
+        startEndpointCommand.RaiseCanExecuteChanged();
+        stopEndpointCommand.RaiseCanExecuteChanged();
+    }
+
     private void BeginStopEndpoint()
     {
         SyntheticProfileEndpoint? current;
+        var generation = 0;
         lock (gate)
         {
-            if (disposedFlag != 0 || endpoint is null) return;
+            if (disposedFlag != 0 || endpointPhase != EndpointPhase.Listening || endpoint is null) return;
             current = endpoint;
             endpoint = null;
-            endpointGeneration++;
+            endpointPhase = EndpointPhase.Stopping;
+            generation = ++endpointGeneration;
         }
 
         Notify(nameof(EndpointListening), nameof(EndpointState));
-        SetStatus("Test client endpoint stopped.");
+        SetStatus("Test client endpoint is stopping.");
         startEndpointCommand.RaiseCanExecuteChanged();
         stopEndpointCommand.RaiseCanExecuteChanged();
-        EndpointSettled = Task.Run(() => current.Dispose());
+        EndpointSettled = Task.Run(() =>
+        {
+            try
+            {
+                current.Dispose();
+            }
+            catch (Exception)
+            {
+            }
+
+            var publish = false;
+            lock (gate)
+            {
+                if (disposedFlag == 0 && generation == endpointGeneration && endpointPhase == EndpointPhase.Stopping)
+                {
+                    endpointPhase = EndpointPhase.Stopped;
+                    publish = true;
+                }
+            }
+
+            if (!publish) return;
+            Notify(nameof(EndpointListening), nameof(EndpointState));
+            SetStatus("Test client endpoint stopped.");
+            startEndpointCommand.RaiseCanExecuteChanged();
+            stopEndpointCommand.RaiseCanExecuteChanged();
+        });
     }
 
     private void NoteEndpointStopped(SyntheticProfileEndpoint? stopped, int generation)
     {
-        void Apply()
+        var publish = false;
+        lock (gate)
         {
-            lock (gate)
+            if (disposedFlag != 0 || stopped is null || generation != endpointGeneration) return;
+            if (endpointPhase == EndpointPhase.Starting)
             {
-                if (stopped is null || !ReferenceEquals(endpoint, stopped) || generation != endpointGeneration) return;
-                endpoint = null;
-                endpointGeneration++;
+                startupAborted = 1;
+                return;
             }
 
+            if (endpointPhase != EndpointPhase.Listening || !ReferenceEquals(endpoint, stopped)) return;
+            endpoint = null;
+            endpointPhase = EndpointPhase.Stopped;
+            endpointGeneration++;
+            publish = true;
+        }
+
+        if (!publish) return;
+        void Apply()
+        {
+            if (Volatile.Read(ref disposedFlag) != 0) return;
             Notify(nameof(EndpointListening), nameof(EndpointState));
             SetStatus("Test client endpoint is no longer listening.");
             startEndpointCommand.RaiseCanExecuteChanged();
@@ -660,7 +832,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         var drainNow = false;
         lock (gate)
         {
-            if (disposedFlag != 0 || generation != endpointGeneration || endpoint is null) return;
+            if (disposedFlag != 0 || generation != endpointGeneration) return;
+            if (endpointPhase == EndpointPhase.Listening && endpoint is null) return;
+            if (endpointPhase == EndpointPhase.Starting && startingEndpoint is null) return;
+            if (endpointPhase is not (EndpointPhase.Listening or EndpointPhase.Starting)) return;
             requestsReceived++;
             if (record.Status == SyntheticStatus.Success) requestsSucceeded++;
             else requestsRejected++;
@@ -677,44 +852,47 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     private void DrainActivity()
     {
-        while (true)
+        SyntheticRequestRecord[] batch;
+        var schedule = false;
+        lock (gate)
         {
-            SyntheticRequestRecord[] batch;
-            lock (gate)
+            if (pendingActivity.Count == 0)
             {
-                if (pendingActivity.Count == 0)
-                {
-                    activityPosted = 0;
-                    return;
-                }
-
-                batch = pendingActivity.ToArray();
-                pendingActivity.Clear();
+                activityPosted = 0;
+                return;
             }
 
-            lock (gate)
-            {
-                if (disposedFlag != 0) return;
-                foreach (var record in batch)
-                {
-                    var next = new List<SyntheticRequestRecord>(Math.Min(50, requestActivity.Count + 1)) { record };
-                    foreach (var existing in requestActivity)
-                    {
-                        if (next.Count == 50) break;
-                        next.Add(existing);
-                    }
-
-                    requestActivity = next;
-                }
-            }
-
-            Notify(
-                nameof(RequestsReceived),
-                nameof(RequestsSucceeded),
-                nameof(RequestsRejected),
-                nameof(HasRequestActivity),
-                nameof(RequestActivity));
+            var take = uiContext is null ? pendingActivity.Count : Math.Min(ActivityDispatchBatch, pendingActivity.Count);
+            batch = new SyntheticRequestRecord[take];
+            for (var index = 0; index < take; index++)
+                batch[index] = pendingActivity.Dequeue();
+            schedule = pendingActivity.Count > 0 && uiContext is not null;
+            if (!schedule) activityPosted = 0;
         }
+
+        lock (gate)
+        {
+            if (disposedFlag != 0) return;
+            foreach (var record in batch)
+            {
+                var next = new List<SyntheticRequestRecord>(Math.Min(50, requestActivity.Count + 1)) { record };
+                foreach (var existing in requestActivity)
+                {
+                    if (next.Count == 50) break;
+                    next.Add(existing);
+                }
+
+                requestActivity = next;
+            }
+        }
+
+        Notify(
+            nameof(RequestsReceived),
+            nameof(RequestsSucceeded),
+            nameof(RequestsRejected),
+            nameof(HasRequestActivity),
+            nameof(RequestActivity));
+        if (schedule) uiContext!.Post(_ => DrainActivity(), null);
     }
 
     private void ApplyInventory(PresentedInventory presented)

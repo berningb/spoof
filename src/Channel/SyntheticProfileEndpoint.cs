@@ -246,7 +246,6 @@ public sealed class SyntheticProfileEndpoint : IDisposable
         {
             while (Volatile.Read(ref stopRequested) == 0 && !lifetime.IsCancellationRequested && server.IsConnected)
             {
-                var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 SyntheticPipeClient.PipeRead read;
                 try
                 {
@@ -262,6 +261,7 @@ public sealed class SyntheticProfileEndpoint : IDisposable
                 if (read.Closed || read.Abandoned || read.InvalidEncoding)
                     return;
 
+                var started = System.Diagnostics.Stopwatch.GetTimestamp();
                 var line = read.Overflow ? new string('x', SyntheticMessages.MaxMessageBytes + 1) : read.Text;
                 var profileReadFailed = false;
                 Identity? profile = null;
@@ -275,7 +275,6 @@ public sealed class SyntheticProfileEndpoint : IDisposable
                 }
 
                 var response = SyntheticMessages.Accept(line, profile, profileReadFailed);
-                var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
                 var written = false;
                 try
                 {
@@ -289,6 +288,8 @@ public sealed class SyntheticProfileEndpoint : IDisposable
                 catch (Exception)
                 {
                 }
+
+                var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(started);
 
                 try
                 {

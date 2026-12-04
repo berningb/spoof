@@ -1115,8 +1115,17 @@ public class MainWindowViewModelTests
             Assert.Equal(60, model.RequestsSucceeded);
             Assert.Equal(0, model.RequestsRejected);
             Assert.Empty(model.RequestActivity);
-            var posted = Assert.Single(context.Posts);
-            posted(null);
+            Assert.Single(context.Posts);
+            context.Posts[0](null);
+            Assert.Equal(MainWindowViewModel.ActivityDispatchBatch, model.RequestActivity.Count);
+            Assert.Equal(60, model.RequestsReceived);
+            var cursor = 1;
+            for (var pass = 0; pass < 20 && model.RequestActivity.Count < 50 && cursor < context.Posts.Count; pass++)
+            {
+                var callback = context.Posts[cursor];
+                cursor++;
+                callback(null);
+            }
             Assert.Equal(50, model.RequestActivity.Count);
             Assert.Equal("cap-59", model.RequestActivity[0].RequestId);
             Assert.Equal("cap-10", model.RequestActivity[49].RequestId);
@@ -1152,6 +1161,149 @@ public class MainWindowViewModelTests
             Assert.True(Profiles.Valid(response.Profile));
             Assert.Contains(response.Profile, profiles.Created);
         });
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task AStartWaitsUntilThePreviousEndpointIsDisposed()
+    {
+        var profile = Profiles.Generate("Lifecycle");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        using var hold = new ManualResetEventSlim(false);
+        model.HoldProfileRead = hold;
+        await Started(model);
+        var pending = Ask(pipe, SyntheticFields.DeviceId, "life-1");
+        for (var attempt = 0; attempt < 50 && model.ProfileReads == 0; attempt++)
+            await Task.Delay(20);
+
+        model.StopEndpointCommand.Execute(null);
+        Assert.Equal("Endpoint stopping.", model.EndpointState);
+        Assert.False(model.StartEndpointCommand.CanExecute(null));
+        model.StartEndpointCommand.Execute(null);
+        Assert.Equal("Endpoint stopping.", model.EndpointState);
+        hold.Set();
+        await model.EndpointSettled;
+        try
+        {
+            await pending;
+        }
+        catch (SyntheticPipeException)
+        {
+        }
+
+        Assert.Equal("Endpoint stopped.", model.EndpointState);
+        Assert.Equal("Test client endpoint stopped.", model.Status);
+        Assert.True(model.StartEndpointCommand.CanExecute(null));
+        await Started(model);
+        var response = await Ask(pipe, SyntheticFields.DeviceId, "life-2");
+        Assert.Equal(profile.DeviceId, response.Value);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task ClosingDuringStartDisposesThePendingEndpoint()
+    {
+        var profile = Profiles.Generate("CloseStart");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        using var hold = new ManualResetEventSlim(false);
+        model.HoldStart = hold;
+        model.StartEndpointCommand.Execute(null);
+        for (var attempt = 0; attempt < 50 && model.EndpointState != "Endpoint starting."; attempt++)
+            await Task.Delay(20);
+
+        Assert.Equal("Endpoint starting.", model.EndpointState);
+        Assert.Equal("Test client endpoint is starting.", model.Status);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            hold.Set();
+        });
+        model.Dispose();
+        await release;
+        Assert.NotEqual("Test client endpoint is listening.", model.Status);
+
+        var restarted = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        await Started(restarted);
+        Assert.Equal("Test client endpoint is listening.", restarted.Status);
+        restarted.Dispose();
+    }
+
+    [Fact]
+    public async Task ClosingDuringStopReleasesThePipe()
+    {
+        var profile = Profiles.Generate("CloseStop");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        using var hold = new ManualResetEventSlim(false);
+        model.HoldProfileRead = hold;
+        await Started(model);
+        var pending = Ask(pipe, SyntheticFields.BoardId, "close-stop");
+        for (var attempt = 0; attempt < 50 && model.ProfileReads == 0; attempt++)
+            await Task.Delay(20);
+
+        model.StopEndpointCommand.Execute(null);
+        Assert.Equal("Endpoint stopping.", model.EndpointState);
+        var release = Task.Run(async () =>
+        {
+            await Task.Delay(150);
+            hold.Set();
+        });
+        model.Dispose();
+        await release;
+        try
+        {
+            await pending;
+        }
+        catch (SyntheticPipeException)
+        {
+        }
+
+        var restarted = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        restarted.GenerateProfileCommand.Execute(null);
+        await Started(restarted);
+        var response = await Ask(pipe, SyntheticFields.BoardId, "close-stop-2");
+        Assert.Equal(profile.BoardId, response.Value);
+        restarted.Dispose();
+    }
+
+    [Fact]
+    public async Task ListenerLossDuringStartupDoesNotStayListening()
+    {
+        var profile = Profiles.Generate("Startup");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        using var hold = new ManualResetEventSlim(false);
+        model.HoldBeforePublish = hold;
+        var starting = Task.Run(async () =>
+        {
+            model.StartEndpointCommand.Execute(null);
+            await model.EndpointSettled;
+        });
+        SyntheticProfileEndpoint? created = null;
+        for (var attempt = 0; attempt < 50 && created is null; attempt++)
+        {
+            created = model.StartingEndpoint;
+            if (created is null) await Task.Delay(20);
+        }
+
+        Assert.NotNull(created);
+        Assert.Equal("Endpoint starting.", model.EndpointState);
+        created.InterruptListenerForTests();
+        for (var attempt = 0; attempt < 50 && created.IsListening; attempt++)
+            await Task.Delay(20);
+
+        hold.Set();
+        await starting;
+        Assert.Equal("Endpoint stopped.", model.EndpointState);
+        Assert.Equal("Test client endpoint could not be started.", model.Status);
+        Assert.False(model.EndpointListening);
+        Assert.True(model.StartEndpointCommand.CanExecute(null));
+        await Started(model);
+        Assert.Equal("Test client endpoint is listening.", model.Status);
         model.Dispose();
     }
 
