@@ -44,16 +44,16 @@
     </Border>
     <Grid>
       <Grid.RowDefinitions>
-        <RowDefinition Height="*" MinHeight="80"/>
+        <RowDefinition Height="*" MinHeight="140"/>
         <RowDefinition Height="12"/>
-        <RowDefinition Height="180" MinHeight="72"/>
+        <RowDefinition Height="180" MinHeight="88"/>
       </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="12"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <Border Grid.Row="0" Grid.Column="0" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+      <Border Grid.Row="0" Grid.Column="0" Padding="16" ClipToBounds="True" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Hardware inventory"/>
@@ -76,12 +76,16 @@
           </Grid>
         </DockPanel>
       </Border>
-      <Border Grid.Row="0" Grid.Column="2" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
-        <StackPanel>
-          <TextBlock Style="{StaticResource CardTitle}" Text="Synthetic profile"/>
-          <TextBlock Style="{StaticResource CardSubtitle}" Text="Isolated lab fixture"/>
+      <Border Grid.Row="0" Grid.Column="2" Padding="16" ClipToBounds="True" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Style="{StaticResource CardTitle}" Text="Synthetic profile"/>
+            <TextBlock Style="{StaticResource CardSubtitle}" Text="Isolated lab fixture"/>
+          </StackPanel>
+          <Grid>
           <TextBlock Style="{StaticResource EmptyState}" Text="No synthetic profile is selected." Visibility="{Binding HasProfile, Converter={StaticResource ShowWhenFalse}}"/>
-          <StackPanel Visibility="{Binding HasProfile, Converter={StaticResource ShowWhenTrue}}">
+          <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding HasProfile, Converter={StaticResource ShowWhenTrue}}">
+          <StackPanel>
             <TextBlock Style="{StaticResource FieldLabel}" Margin="0,0,0,0" Text="Device identifier"/>
             <TextBlock Style="{StaticResource FieldValue}" AutomationProperties.AutomationId="ProfileDevice" Text="{Binding ProfileDeviceId, Mode=OneWay}"/>
             <TextBlock Style="{StaticResource FieldLabel}" Text="Board identifier"/>
@@ -91,9 +95,11 @@
             <TextBlock Margin="0,16,0,0" Foreground="{StaticResource Accent}" AutomationProperties.AutomationId="ProfileValidation" Text="{Binding ProfileValidation, Mode=OneWay}"/>
             <TextBlock Style="{StaticResource EmptyState}" Text="Available only while the test client endpoint is started."/>
           </StackPanel>
-        </StackPanel>
+          </ScrollViewer>
+          </Grid>
+        </DockPanel>
       </Border>
-      <Border Grid.Row="2" Grid.ColumnSpan="3" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+      <Border Grid.Row="2" Grid.ColumnSpan="3" Padding="16" ClipToBounds="True" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Request activity"/>
