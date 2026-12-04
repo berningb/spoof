@@ -1,8 +1,40 @@
 using System.Management;
+
 namespace HardwareIdentityLab;
-public sealed class WindowsInventory : IIdentityProvider {
- static string Query(string query,string field) {
-  try { using var search=new ManagementObjectSearcher(query); using var results=search.Get(); foreach(ManagementObject item in results) { using(item) { var value=item[field]?.ToString()?.Trim(); if(!string.IsNullOrWhiteSpace(value)) return value; } } } catch(ManagementException) {} catch(UnauthorizedAccessException) {} return "Unavailable";
- }
- public Identity Read()=>new("Local inventory",Query("SELECT UUID FROM Win32_ComputerSystemProduct","UUID"),Query("SELECT SerialNumber FROM Win32_BaseBoard","SerialNumber"),Query("SELECT SerialNumber FROM Win32_DiskDrive","SerialNumber"),false);
+
+public sealed class WindowsInventory : IIdentityProvider
+{
+    private readonly IWmiQuery queries;
+
+    public WindowsInventory() : this(new SystemWmiQuery()) { }
+
+    public WindowsInventory(IWmiQuery queries) => this.queries = queries ?? throw new ArgumentNullException(nameof(queries));
+
+    public Identity Read() => new(
+        "Local inventory",
+        ReadField("SELECT UUID FROM Win32_ComputerSystemProduct", "UUID"),
+        ReadField("SELECT SerialNumber FROM Win32_BaseBoard", "SerialNumber"),
+        ReadField("SELECT SerialNumber FROM Win32_DiskDrive", "SerialNumber"),
+        false);
+
+    private string ReadField(string query, string field)
+    {
+        try
+        {
+            foreach (var value in queries.Read(query, field))
+            {
+                var trimmed = value?.Trim();
+                if (!string.IsNullOrWhiteSpace(trimmed)) return trimmed;
+            }
+            return "Unavailable";
+        }
+        catch (ManagementException)
+        {
+            return "Unavailable";
+        }
+        catch (UnauthorizedAccessException)
+        {
+            return "Unavailable";
+        }
+    }
 }
