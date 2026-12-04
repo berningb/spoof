@@ -5,38 +5,70 @@ using Xunit;
 public class InventoryTests
 {
     [Fact]
-    public void ReturnsFirstUsableValue()
+    public void ReturnsFirstUsableMachineValueAndKeepsEachDisk()
     {
-        var result = InventoryFor((query, field) => field switch
-        {
-            "UUID" => new string?[] { "  ", "fixture-uuid" },
-            "SerialNumber" when query.Contains("BaseBoard", StringComparison.Ordinal) => new string?[] { "fixture-board" },
-            _ => new string?[] { "fixture-disk" }
-        }).Read();
+        var result = InventoryFor(
+            (query, field) => field switch
+            {
+                "UUID" => new string?[] { "  ", "fixture-uuid" },
+                "SerialNumber" when query.Contains("BaseBoard", StringComparison.Ordinal) => new string?[] { "fixture-board" },
+                _ => throw new InvalidOperationException("disk properties were read separately")
+            },
+            (_, _) => new IReadOnlyDictionary<string, string?>[]
+            {
+                Disk("  ", "model-a", "1024", "SCSI"),
+                Disk("fixture-serial-b", "model-b", "2048", "USB")
+            }).Read();
 
         Assert.Equal("Local inventory", result.Label);
-        Assert.False(result.Synthetic);
         Assert.Equal("fixture-uuid", result.DeviceId);
         Assert.Equal("fixture-board", result.BoardId);
-        Assert.Equal("fixture-disk", result.DiskId);
+        Assert.Equal(2, result.Disks.Count);
+        Assert.Equal("Unavailable", result.Disks[0].Serial);
+        Assert.Equal("model-a", result.Disks[0].Model);
+        Assert.Equal("fixture-serial-b", result.Disks[1].Serial);
+        Assert.Equal("model-b", result.Disks[1].Model);
     }
 
     [Fact]
-    public void EmptyResultsAreUnavailable()
+    public void ZeroDisksStayEmptyWhileMachineFieldsRemain()
     {
-        var result = InventoryFor((_, _) => Array.Empty<string?>()).Read();
+        var result = InventoryFor((_, _) => new string?[] { "fixture-uuid" }, (_, _) => []).Read();
+
+        Assert.Equal("fixture-uuid", result.DeviceId);
+        Assert.Equal("fixture-uuid", result.BoardId);
+        Assert.Empty(result.Disks);
+    }
+
+    [Fact]
+    public void EmptyMachineResultsAreUnavailable()
+    {
+        var result = InventoryFor((_, _) => Array.Empty<string?>(), (_, _) => []).Read();
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", result.DiskId);
+        Assert.Empty(result.Disks);
     }
 
     [Fact]
-    public void MissingPropertiesAreUnavailable()
+    public void MissingDiskPropertiesStayOnTheSameDisk()
     {
-        var result = InventoryFor((_, _) => new string?[] { null }).Read();
+        var result = InventoryFor(
+            (_, _) => new string?[] { "fixture-uuid" },
+            (_, fields) =>
+            {
+                Assert.Equal(new[] { "Model", "Size", "InterfaceType", "SerialNumber" }, fields);
+                return new IReadOnlyDictionary<string, string?>[]
+                {
+                    new Dictionary<string, string?> { ["Model"] = "model-a", ["Size"] = "1024" }
+                };
+            }).Read();
 
-        Assert.All(new[] { result.DeviceId, result.BoardId, result.DiskId }, value => Assert.Equal("Unavailable", value));
+        var disk = Assert.Single(result.Disks);
+        Assert.Equal("model-a", disk.Model);
+        Assert.Equal("1024", disk.Size);
+        Assert.Equal("Unavailable", disk.InterfaceType);
+        Assert.Equal("Unavailable", disk.Serial);
     }
 
     [Theory]
@@ -45,65 +77,152 @@ public class InventoryTests
     [InlineData("   ")]
     public void NullOrEmptyValuesAreUnavailable(string? value)
     {
-        var result = InventoryFor((_, _) => new[] { value }).Read();
+        var result = InventoryFor(
+            (_, _) => new[] { value },
+            (_, _) => new IReadOnlyDictionary<string, string?>[] { Disk(value, value, value, value) }).Read();
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", result.DiskId);
+        var disk = Assert.Single(result.Disks);
+        Assert.Equal("Unavailable", disk.Model);
+        Assert.Equal("Unavailable", disk.Size);
+        Assert.Equal("Unavailable", disk.InterfaceType);
+        Assert.Equal("Unavailable", disk.Serial);
     }
 
     [Fact]
     public void ManagementExceptionIsUnavailable()
     {
-        var result = InventoryFor((_, _) => throw new ManagementException("fixture query failed")).Read();
+        var result = InventoryFor(
+            (_, _) => throw new ManagementException("fixture query failed"),
+            (_, _) => throw new ManagementException("fixture disk query failed")).Read();
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", result.DiskId);
+        var disk = Assert.Single(result.Disks);
+        Assert.Equal("Unavailable", disk.Serial);
+        Assert.Equal("Unavailable", disk.Model);
     }
 
     [Fact]
     public void UnauthorizedAccessIsUnavailable()
     {
-        var result = InventoryFor((_, _) => throw new UnauthorizedAccessException("fixture denied")).Read();
+        var result = InventoryFor(
+            (_, _) => throw new UnauthorizedAccessException("fixture denied"),
+            (_, _) => throw new UnauthorizedAccessException("fixture disk denied")).Read();
 
         Assert.Equal("Unavailable", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", result.DiskId);
+        Assert.Equal("Unavailable", Assert.Single(result.Disks).Serial);
     }
 
     [Fact]
     public void PartialAvailabilityKeepsPresentFields()
     {
-        var result = InventoryFor((query, field) => field switch
-        {
-            "UUID" => new string?[] { "fixture-uuid" },
-            "SerialNumber" when query.Contains("BaseBoard", StringComparison.Ordinal) => Array.Empty<string?>(),
-            _ => throw new ManagementException("fixture disk unavailable")
-        }).Read();
+        string? diskQuery = null;
+        var result = InventoryFor(
+            (query, field) => field switch
+            {
+                "UUID" => new string?[] { "fixture-uuid" },
+                "SerialNumber" when query.Contains("BaseBoard", StringComparison.Ordinal) => Array.Empty<string?>(),
+                _ => throw new InvalidOperationException("disk properties were read separately")
+            },
+            (query, _) =>
+            {
+                diskQuery = query;
+                throw new ManagementException("fixture disk unavailable");
+            }).Read();
 
         Assert.Equal("fixture-uuid", result.DeviceId);
         Assert.Equal("Unavailable", result.BoardId);
-        Assert.Equal("Unavailable", result.DiskId);
-        Assert.False(result.Synthetic);
+        Assert.Equal("Unavailable", Assert.Single(result.Disks).Serial);
+        Assert.Contains("Win32_DiskDrive", diskQuery);
+        Assert.Contains("Model", diskQuery);
+        Assert.Contains("SerialNumber", diskQuery);
+    }
+
+    [Fact]
+    public void AssociatesPropertiesFromTheSameDiskRow()
+    {
+        var result = InventoryFor(
+            (query, _) => query.Contains("DiskDrive", StringComparison.Ordinal)
+                ? throw new InvalidOperationException("disk properties were read separately")
+                : new string?[] { "fixture-uuid" },
+            (query, fields) =>
+            {
+                Assert.Contains("Win32_DiskDrive", query);
+                Assert.Equal(new[] { "Model", "Size", "InterfaceType", "SerialNumber" }, fields);
+                return new IReadOnlyDictionary<string, string?>[]
+                {
+                    Disk("serial-a", "model-a", "1000", "SCSI"),
+                    Disk("serial-b", "model-b", "2000", "USB")
+                };
+            }).Read();
+
+        Assert.Equal(new[] { "model-a", "model-b" }, result.Disks.Select(disk => disk.Model).ToArray());
+        Assert.Equal(new[] { "serial-a", "serial-b" }, result.Disks.Select(disk => disk.Serial).ToArray());
+        Assert.Equal(new[] { "1000", "2000" }, result.Disks.Select(disk => disk.Size).ToArray());
+        Assert.Equal(new[] { "SCSI", "USB" }, result.Disks.Select(disk => disk.InterfaceType).ToArray());
+    }
+
+    [Fact]
+    public void KeepsDuplicateSerialsAsSeparateDisksInRowOrder()
+    {
+        var result = InventoryFor(
+            (_, _) => new string?[] { "fixture-uuid" },
+            (_, _) => new IReadOnlyDictionary<string, string?>[]
+            {
+                Disk("fixture-serial", "model-c", "3000", "IDE"),
+                Disk("fixture-serial", "model-a", "1000", "SCSI"),
+                Disk("other-serial", "model-b", "2000", "USB")
+            }).Read();
+
+        Assert.Equal(3, result.Disks.Count);
+        Assert.Equal("model-c", result.Disks[0].Model);
+        Assert.Equal("fixture-serial", result.Disks[0].Serial);
+        Assert.Equal("model-a", result.Disks[1].Model);
+        Assert.Equal("fixture-serial", result.Disks[1].Serial);
+        Assert.Equal("model-b", result.Disks[2].Model);
+        Assert.Equal("other-serial", result.Disks[2].Serial);
     }
 
     [Fact]
     public void RepeatedReadsStayStable()
     {
-        var calls = 0;
-        var inventory = InventoryFor((_, _) =>
-        {
-            calls++;
-            return new string?[] { "fixture-stable" };
-        });
+        var fieldCalls = 0;
+        var rowCalls = 0;
+        var inventory = InventoryFor(
+            (_, _) =>
+            {
+                fieldCalls++;
+                return new string?[] { "fixture-stable" };
+            },
+            (_, _) =>
+            {
+                rowCalls++;
+                return new IReadOnlyDictionary<string, string?>[] { Disk("fixture-stable", "model-stable", "1024", "SCSI") };
+            });
 
         var first = inventory.Read();
         var second = inventory.Read();
 
-        Assert.Equal(first, second);
+        Assert.Equal(first.DeviceId, second.DeviceId);
+        Assert.Equal(first.BoardId, second.BoardId);
+        Assert.Equal(first.Disks, second.Disks);
         Assert.Equal("fixture-stable", first.DeviceId);
-        Assert.Equal(6, calls);
+        Assert.Equal("fixture-stable", first.Disks[0].Serial);
+        Assert.Equal(4, fieldCalls);
+        Assert.Equal(2, rowCalls);
+    }
+
+    [Fact]
+    public void UnexpectedDiskFailurePropagates()
+    {
+        var error = Assert.Throws<InvalidOperationException>(() => InventoryFor(
+            (_, _) => new string?[] { "fixture-uuid" },
+            (_, _) => throw new InvalidOperationException("fixture unexpected")).Read());
+
+        Assert.Equal("fixture unexpected", error.Message);
     }
 
     [Fact]
@@ -114,14 +233,36 @@ public class InventoryTests
         Assert.NotNull(inventory);
     }
 
-    private static WindowsInventory InventoryFor(Func<string, string, IReadOnlyList<string?>> read) => new(new FakeQuery(read));
+    private static IReadOnlyDictionary<string, string?> Disk(string? serial, string? model, string? size, string? interfaceType) =>
+        new Dictionary<string, string?>
+        {
+            ["Model"] = model,
+            ["Size"] = size,
+            ["InterfaceType"] = interfaceType,
+            ["SerialNumber"] = serial
+        };
+
+    private static WindowsInventory InventoryFor(
+        Func<string, string, IReadOnlyList<string?>> read,
+        Func<string, IReadOnlyList<string>, IReadOnlyList<IReadOnlyDictionary<string, string?>>> rows) =>
+        new(new FakeQuery(read, rows));
 
     private sealed class FakeQuery : IWmiQuery
     {
         private readonly Func<string, string, IReadOnlyList<string?>> read;
+        private readonly Func<string, IReadOnlyList<string>, IReadOnlyList<IReadOnlyDictionary<string, string?>>> rows;
 
-        public FakeQuery(Func<string, string, IReadOnlyList<string?>> read) => this.read = read;
+        public FakeQuery(
+            Func<string, string, IReadOnlyList<string?>> read,
+            Func<string, IReadOnlyList<string>, IReadOnlyList<IReadOnlyDictionary<string, string?>>> rows)
+        {
+            this.read = read;
+            this.rows = rows;
+        }
 
         public IReadOnlyList<string?> Read(string query, string field) => read(query, field);
+
+        public IReadOnlyList<IReadOnlyDictionary<string, string?>> ReadRows(string query, IReadOnlyList<string> fields) =>
+            rows(query, fields);
     }
 }

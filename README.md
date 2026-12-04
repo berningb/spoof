@@ -8,16 +8,16 @@ Verified locally on Windows NT 10.0.26300 x64 with .NET SDK 10.0.404. The reposi
 
 The App project is the WPF window. `MainWindow` creates the production services and binds to `MainWindowViewModel`. The view model owns status text, output text, the selected synthetic profile, and the five commands. Code-behind stays at startup.
 
-Core owns the identity record, profile validation and JSON persistence, presentation masking, and the cooperating test client. Inventory owns read-only WMI access. `WindowsInventory` is the production inventory provider. Tests do not query live hardware.
+Core owns the synthetic identity record, profile validation and JSON persistence, presentation masking, and the cooperating test client. Inventory owns read-only WMI access. `WindowsInventory` returns every physical disk from one WMI row query. Tests do not query live hardware.
 
-`Synthetic` is the only flag that shows identifier values. Real inventory values are presented as Hidden. Blank and unavailable values stay Unavailable. A LAB prefix is masked when `Synthetic` is false.
+`Synthetic` is the only flag that shows identifier values. Real device, board, and disk serial values are presented as Hidden. Model, capacity, and interface type stay visible. Blank and unavailable values stay Unavailable. A LAB prefix is masked when `Synthetic` is false. Existing profile files still contain one disk id.
 
 ## Tests
 
 `scripts/Test.ps1` runs three xUnit projects:
 
 - Core.Tests covers profile generation, validation, persistence limits, and masking.
-- Inventory.Tests covers WMI result handling with fake queries.
+- Inventory.Tests covers WMI result handling with fake queries, including multiple disks.
 - App.Tests covers the view model with fake services. Those tests do not open file dialogs or read live hardware.
 
 ## Run
@@ -42,5 +42,6 @@ If script execution is blocked, run the same `dotnet` commands directly. Do not 
 - Functional baseline on the verified Windows machine.
 - Milestone 2: testable WMI inventory and masked presentation.
 - Milestone 3: MVVM command bindings, service boundaries, and view model tests.
+- Milestone 4: read-only enumeration of every physical disk.
 
-Still deferred: a solution file, multiple disk enumeration, an identity comparison view, and cancellation infrastructure.
+Still deferred: a solution file, an identity comparison view, and cancellation infrastructure.

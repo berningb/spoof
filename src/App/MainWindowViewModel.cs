@@ -12,7 +12,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         "Profile exceeds size limit"
     ];
 
-    private readonly IIdentityProvider inventory;
+    private readonly IHardwareInventory inventory;
     private readonly IProfileGenerator profiles;
     private readonly IProfileStore store;
     private readonly IFileDialogService dialogs;
@@ -29,7 +29,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
     private Task operation = Task.CompletedTask;
 
     public MainWindowViewModel(
-        IIdentityProvider inventory,
+        IHardwareInventory inventory,
         IProfileGenerator profiles,
         IProfileStore store,
         IFileDialogService dialogs,
@@ -102,8 +102,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged
         try
         {
             SetStatus("Reading local inventory...");
-            var identity = await Task.Run(() => inventory.Read());
-            SetOutput(IdentityPresentation.Format(identity));
+            var snapshot = await Task.Run(() => inventory.Read());
+            SetOutput(InventoryPresentation.Format(snapshot));
             SetStatus("Read-only inventory; selected lab profile unchanged.");
         }
         catch (Exception)

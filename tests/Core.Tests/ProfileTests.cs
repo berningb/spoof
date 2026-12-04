@@ -11,4 +11,16 @@ public class ProfileTests {
  [Fact] public void StableReads(){var a=Profiles.Generate("A");var p=new SyntheticProvider(a);Assert.Equal(p.Read(),p.Read());}
  [Theory] [InlineData("{")] [InlineData("{} ")] [InlineData("null")] public void RejectsBadJson(string json){var path=Path.GetTempFileName();try{File.WriteAllText(path,json);Assert.Throws<InvalidDataException>(()=>Profiles.Load(path));}finally{File.Delete(path);}}
  [Fact] public void RejectsOversizedFile(){var path=Path.GetTempFileName();try{File.WriteAllText(path,new string('x',65537));Assert.Throws<InvalidDataException>(()=>Profiles.Load(path));}finally{File.Delete(path);}}
+ [Fact] public void LoadsLegacyProfileFile(){
+  var path=Path.GetTempFileName();
+  try{
+   File.WriteAllText(path,"{\"Label\":\"Lab profile\",\"DeviceId\":\"LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\"BoardId\":\"LAB-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\"DiskId\":\"LAB-cccccccccccccccccccccccccccccccc\",\"Synthetic\":true}");
+   var profile=Profiles.Load(path);
+   Assert.True(Profiles.Valid(profile));
+   Assert.Equal("LAB-cccccccccccccccccccccccccccccccc", profile.DiskId);
+   Assert.Equal("Lab profile: LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa / LAB-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb / LAB-cccccccccccccccccccccccccccccccc", TestClient.Describe(new SyntheticProvider(profile)));
+   var saved=Path.GetTempFileName();
+   try{Profiles.Save(saved, profile); Assert.Equal(profile, Profiles.Load(saved));}finally{File.Delete(saved);}
+  }finally{File.Delete(path);}
+ }
 }

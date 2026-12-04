@@ -22,7 +22,11 @@ public class MainWindowViewModelTests
     [Fact]
     public async Task InventorySuccessMasksValuesAndKeepsSelectedProfile()
     {
-        var inventory = new ScriptedInventory(new Identity("Local inventory", "fixture-device", "fixture-board", "fixture-disk", false));
+        var inventory = new ScriptedInventory(new HardwareSnapshot("Local inventory", "fixture-device", "fixture-board",
+        [
+            new PhysicalDisk("Model A", "1073741824", "SCSI", "fixture-serial-a"),
+            new PhysicalDisk("Model B", "2147483648", "USB", "fixture-serial-b")
+        ]));
         var model = Create(inventory);
         model.GenerateProfileCommand.Execute(null);
         var selected = model.SelectedProfile;
@@ -34,10 +38,14 @@ public class MainWindowViewModelTests
         Assert.Same(selected, model.SelectedProfile);
         Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
         Assert.NotEqual(generated, model.Output);
+        Assert.Contains("Model A", model.Output);
+        Assert.Contains("Model B", model.Output);
+        Assert.True(model.Output.IndexOf("Model A", StringComparison.Ordinal) < model.Output.IndexOf("Model B", StringComparison.Ordinal));
         Assert.Contains(IdentityPresentation.HiddenValue, model.Output);
         Assert.DoesNotContain("fixture-device", model.Output);
         Assert.DoesNotContain("fixture-board", model.Output);
-        Assert.DoesNotContain("fixture-disk", model.Output);
+        Assert.DoesNotContain("fixture-serial-a", model.Output);
+        Assert.DoesNotContain("fixture-serial-b", model.Output);
         Assert.Contains("\"Synthetic\": false", model.Output);
         Assert.True(model.ReadInventoryCommand.CanExecute(null));
     }
@@ -64,7 +72,10 @@ public class MainWindowViewModelTests
     [Fact]
     public async Task UnavailableInventoryValuesStayVisibleAndLabPrefixIsMasked()
     {
-        var inventory = new ScriptedInventory(new Identity("Local inventory", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Unavailable", "   ", false));
+        var inventory = new ScriptedInventory(new HardwareSnapshot("Local inventory", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "Unavailable",
+        [
+            new PhysicalDisk("fixture-model", "Unavailable", "SCSI", "   ")
+        ]));
         var model = Create(inventory);
 
         model.ReadInventoryCommand.Execute(null);
@@ -290,7 +301,7 @@ public class MainWindowViewModelTests
     [Fact]
     public async Task CommandsExecuteWhenAvailable()
     {
-        var inventory = new ScriptedInventory(new Identity("Local inventory", "fixture-device", "Unavailable", "Unavailable", false));
+        var inventory = new ScriptedInventory(SampleInventory(board: "Unavailable", serial: "Unavailable"));
         var model = Create(inventory);
         Assert.True(model.GenerateProfileCommand.CanExecute(null));
 
@@ -308,7 +319,7 @@ public class MainWindowViewModelTests
     {
         var gate = new ManualResetEventSlim(false);
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var inventory = new BlockingInventory(started, gate, new Identity("Local inventory", "fixture-device", "fixture-board", "fixture-disk", false));
+        var inventory = new BlockingInventory(started, gate, SampleInventory());
         var dialogs = new FakeDialogs();
         var store = new RecordingStore();
         var profiles = new RecordingGenerator();
@@ -360,6 +371,7 @@ public class MainWindowViewModelTests
         Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
         Assert.Contains(IdentityPresentation.HiddenValue, model.Output);
         Assert.DoesNotContain("fixture-device", model.Output);
+        Assert.DoesNotContain("fixture-disk", model.Output);
         Assert.Equal(1, inventory.Calls);
         Assert.True(model.GenerateProfileCommand.CanExecute(null));
     }
@@ -370,7 +382,7 @@ public class MainWindowViewModelTests
         var started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var dialogs = new BlockingDialogs(started, release);
-        var inventory = new ScriptedInventory(new Identity("Local inventory", "fixture-device", "fixture-board", "fixture-disk", false));
+        var inventory = new ScriptedInventory(SampleInventory());
         var profiles = new RecordingGenerator();
         var model = Create(inventory, profiles, dialogs: dialogs);
         model.GenerateProfileCommand.Execute(null);
@@ -403,12 +415,12 @@ public class MainWindowViewModelTests
     }
 
     private static MainWindowViewModel Create(
-        IIdentityProvider? inventory = null,
+        IHardwareInventory? inventory = null,
         IProfileGenerator? profiles = null,
         IProfileStore? store = null,
         IFileDialogService? dialogs = null,
         ICooperatingTestClient? client = null) => new(
-        inventory ?? new ScriptedInventory(new Identity("Local inventory", "fixture-device", "fixture-board", "fixture-disk", false)),
+        inventory ?? new ScriptedInventory(SampleInventory()),
         profiles ?? new RecordingGenerator { Profile = new Identity("Lab profile", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "LAB-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "LAB-cccccccccccccccccccccccccccccccc", true) },
         store ?? new RecordingStore(),
         dialogs ?? new FakeDialogs(),
@@ -423,46 +435,49 @@ public class MainWindowViewModelTests
         await task;
     }
 
-    private sealed class ScriptedInventory : IIdentityProvider
+    private static HardwareSnapshot SampleInventory(string device = "fixture-device", string board = "fixture-board", string serial = "fixture-disk") =>
+        new("Local inventory", device, board, [new PhysicalDisk("fixture-model", "1073741824", "SCSI", serial)]);
+
+    private sealed class ScriptedInventory : IHardwareInventory
     {
-        private readonly Identity? identity;
+        private readonly HardwareSnapshot? snapshot;
         private readonly Exception? error;
 
-        public ScriptedInventory(Identity identity) => this.identity = identity;
+        public ScriptedInventory(HardwareSnapshot snapshot) => this.snapshot = snapshot;
 
         public ScriptedInventory(Exception error) => this.error = error;
 
         public int Calls { get; private set; }
 
-        public Identity Read()
+        public HardwareSnapshot Read()
         {
             Calls++;
             if (error is not null) throw error;
-            return identity!;
+            return snapshot!;
         }
     }
 
-    private sealed class BlockingInventory : IIdentityProvider
+    private sealed class BlockingInventory : IHardwareInventory
     {
         private readonly TaskCompletionSource started;
         private readonly ManualResetEventSlim gate;
-        private readonly Identity identity;
+        private readonly HardwareSnapshot snapshot;
 
-        public BlockingInventory(TaskCompletionSource started, ManualResetEventSlim gate, Identity identity)
+        public BlockingInventory(TaskCompletionSource started, ManualResetEventSlim gate, HardwareSnapshot snapshot)
         {
             this.started = started;
             this.gate = gate;
-            this.identity = identity;
+            this.snapshot = snapshot;
         }
 
         public int Calls { get; private set; }
 
-        public Identity Read()
+        public HardwareSnapshot Read()
         {
             Calls++;
             started.TrySetResult();
             gate.Wait();
-            return identity;
+            return snapshot;
         }
     }
 
