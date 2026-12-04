@@ -1118,7 +1118,10 @@ public class MainWindowViewModelTests
             Assert.Single(context.Posts);
             context.Posts[0](null);
             Assert.Equal(MainWindowViewModel.ActivityDispatchBatch, model.RequestActivity.Count);
+            Assert.True(context.Posts.Count > 1);
             Assert.Equal(60, model.RequestsReceived);
+            Assert.Equal(60, model.RequestsSucceeded);
+            Assert.Equal(0, model.RequestsRejected);
             var cursor = 1;
             for (var pass = 0; pass < 20 && model.RequestActivity.Count < 50 && cursor < context.Posts.Count; pass++)
             {
@@ -1127,6 +1130,9 @@ public class MainWindowViewModelTests
                 callback(null);
             }
             Assert.Equal(50, model.RequestActivity.Count);
+            Assert.Equal(60, model.RequestsReceived);
+            Assert.Equal(60, model.RequestsSucceeded);
+            Assert.Equal(0, model.RequestsRejected);
             Assert.Equal("cap-59", model.RequestActivity[0].RequestId);
             Assert.Equal("cap-10", model.RequestActivity[49].RequestId);
             model.Dispose();

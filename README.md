@@ -162,8 +162,8 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 - The test client endpoint is opt-in, limited to the current user and elevation, and allows 8 pipe instances, with at most 7 connections being served at once. It is not a system-wide hook and it does not answer arbitrary programs that do not speak protocol version 1.
 - A request or response is at most 8192 bytes. The server reads and writes with a 5 second deadline. The client allows 3 seconds to connect and 5 seconds for each exchange. An idle client, an incomplete frame, invalid UTF-8, or a frame that stays oversized after 8192 extra discarded bytes closes that connection without an activity row.
 - Request activity is memory only. The window keeps the newest 50 rows, and pending UI notifications are also capped at 50. Received, successful, and rejected stay as running totals. Successful counts a Success response written to the pipe. It does not prove client receipt or client validation. A write that fails is Transport and counts as rejected.
-- Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is uncommitted local review work. None of these is a new package version, tag, or GitHub release.
+- Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is commit 80f49a5. None of these is a new package version, tag, or GitHub release.
 
 ## Milestones
 
-The committed candidate includes the functional baseline and Milestones 2 through 9. Milestone 7 is commit 92d1bc6. Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is uncommitted local work. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.
+The committed candidate includes the functional baseline and Milestones 2 through 9.1. Milestone 7 is commit 92d1bc6. Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is commit 80f49a5. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.

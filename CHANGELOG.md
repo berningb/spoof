@@ -1,8 +1,8 @@
 # Changelog
 
-## Unreleased
+## 80f49a5
 
-Milestone 9.1 is local review work on top of commit f7c8186. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
+Milestone 9.1 was committed as 80f49a5 and pushed to origin/main. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
 
 - Show endpoint phases Stopped, Starting, Listening, and Stopping, and wait for disposal before another start.
 - Bound each UI activity update to 8 rows. Handling time is the server work after the request line is read, including the write attempt.
