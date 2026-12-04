@@ -29,3 +29,13 @@ Each inventory read creates one CancellationTokenSource and disposes it when tha
 ManagementObjectSearcher.Get does not take a cancellation token. A query that has already entered Get runs to completion on the background thread. Cancellation does not abort it. The other commands stay disabled until that call returns, and the snapshot it returns is discarded. "Inventory read cancelled." is a different status from "Inventory read failed." Neither status includes exception text or hardware identifiers.
 
 No system state changes are required.
+
+## Release layout
+
+`HardwareIdentityLab.sln` builds Core, Inventory, App, and the three test projects. App references Core and Inventory. Inventory references Core and System.Management 10.0.0. The test projects reference xUnit 2.9.3, the Visual Studio test runner 3.1.1, and the test SDK 17.14.1. `Directory.Build.props` sets version 1.0.0-rc.1.
+
+`scripts/Publish.ps1` produces a framework-dependent win-x64 folder and an untrimmed self-contained win-x64 folder. Each folder is zipped. The executables are not signed. Published files stay under `artifacts` and are not committed.
+
+## Privacy path
+
+`SystemWmiQuery` returns raw WMI strings. `WindowsInventory` normalizes blanks to Unavailable and returns a `HardwareSnapshot`. That snapshot is not saved and is not passed to `TestClient`. `InventoryPresentation.Present` masks device id, board id, and disk serials before `MainWindowViewModel` stores them. Profile load accepts only a validated synthetic `Identity`. Profile failures shown in the window are the known validation sentences or a fixed save/load sentence. The view model does not copy unexpected exception text into status, inventory, or the test-client result.

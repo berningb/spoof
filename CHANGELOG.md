@@ -1,0 +1,20 @@
+# Changelog
+
+## 1.0.0-rc.1
+
+Release candidate prepared from commit 2ba5921 on 2026-12-04. This candidate packages the existing application. It does not add inventory, profile, or test-client behavior.
+
+- Added `HardwareIdentityLab.sln` for Core, Inventory, App, Core.Tests, Inventory.Tests, and App.Tests.
+- Set the product version to 1.0.0-rc.1.
+- Publish now produces framework-dependent and self-contained win-x64 zip archives and SHA-256 checksums.
+- The executables are not digitally signed.
+- Documentation covers use, privacy, cancellation, packaging, and the release checklist.
+
+## 2026-12-04
+
+- Milestone 6: cooperative cancellation for inventory reads, stale inventory after a failed or cancelled refresh, and removal of an obsolete cooperating test-client result when a different profile is generated or loaded.
+- Milestone 5: side-by-side masked inventory and synthetic profile presentation, with independent state and an explicit disk enumeration status.
+- Milestone 4: every physical disk is read from one WMI row. Synthetic profiles keep a single disk id.
+- Milestone 3: the window uses a view model and injectable services. A LAB prefix is masked when `Synthetic` is false.
+- Milestone 2: WMI access is behind a testable query boundary, and real inventory identifiers are masked in the presentation.
+- Functional baseline: the first verified local run of inventory, synthetic profiles, save and load, and the cooperating test client.

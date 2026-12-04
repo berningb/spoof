@@ -1,14 +1,16 @@
 # Local acceptance checklist
-Run without elevation. Do not upload hardware identifiers.
 
-1. Run scripts/Verify.ps1 and record actual exit status and test count.
-2. Launch the Release app. Verify startup, resizing, keyboard navigation and shutdown.
-3. Read inventory. Missing WMI values must be handled without crashing. Do not record raw identifiers in reports.
-4. Generate a lab profile, run the cooperating client twice and verify identical results. Generate another and verify it differs.
-5. Save and reload a synthetic profile. Verify equality. Cancel both dialogs and confirm no changes.
-6. Attempt to load malformed JSON, an oversized file and a non-synthetic profile. Confirm a readable error and preservation of the previously selected profile.
-7. Confirm inventory reads do not change the selected synthetic profile. Confirm simulation is only an in-process provider and does not affect unrelated applications.
-8. Run scripts/Publish.ps1 and launch the published app on a compatible Windows system.
-9. Record failures, fixes, test results and remaining limitations in PROGRESS.md. Do not claim unexecuted checks passed.
+Run without elevation. Do not upload or record hardware identifiers. Fixture tests are not live hardware verification.
 
-Stop and request approval before installing dependencies or making changes outside the workspace. Never add privileged drivers, hooks, firmware changes or third-party process modification.
+1. Run scripts/Verify.ps1 from a clean checkout and record the exit status and test count.
+2. Build HardwareIdentityLab.sln in Release and confirm 0 warnings.
+3. Launch each published executable. Verify startup, resize, a smaller window, keyboard focus, scrolling when the inventory does not fit, and shutdown. Include shutdown during an inventory read.
+4. Read inventory. Confirm masked identifier fields and that the disk enumeration sentence distinguishes a result from an unavailable query. Do not record raw identifiers.
+5. Generate a lab profile, save it, reload it, and run the cooperating client. Cancel both file dialogs. Reject malformed JSON, an oversized file, and a non-synthetic profile. Confirm the previous profile remains selected.
+6. Confirm a different generated or loaded profile clears the previous test-client result, and a failed load or cancelled dialog does not.
+7. Exercise Cancel when the inventory read is still active. If the query finishes first, record that outcome. Do not describe fixture cancellation tests as a live WMI interruption.
+8. Run scripts/Publish.ps1. Confirm both zip names, sizes, SHA-256 checksums, product version 1.0.0-rc.1, and an unsigned authenticode status.
+9. Record the dependency vulnerability command. Record whether an independent clean Windows machine was available.
+10. Record failures and limitations in PROGRESS.md. Do not claim unexecuted checks passed.
+
+Stop before installing dependencies, signing binaries, tagging a release, or changing the license.
