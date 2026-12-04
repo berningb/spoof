@@ -1,0 +1,4 @@
+# Agent instructions
+Build a Windows hardware identity research lab using C#, .NET 10 LTS (verify availability), WPF/MVVM and xUnit. Inventory is read-only; synthetic identities are consumed only by cooperating test clients via explicit dependency injection. No system-wide spoofing, hooks, drivers, firmware changes, security disabling or third-party process modification. Never upload raw identifiers. Ask before dependency installation or changes outside the workspace. Run builds and tests after each milestone, record actual results in PROGRESS.md, and checkpoint with Git. Do not claim unexecuted tests passed.
+
+Start with scripts/Verify.ps1 after environment verification. Follow docs/ACCEPTANCE.md for manual checks. Keep raw inventory local and do not include it in Git or diagnostic reports. Escalate after two unsuccessful attempts at the same defect with sanitized diagnostics.

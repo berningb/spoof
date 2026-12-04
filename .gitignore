@@ -1,0 +1,13 @@
+bin/
+obj/
+.vs/
+artifacts/
+*.user
+profiles/
+.env
+.env.*
+*.pfx
+*.snk
+*.key
+*.pem
+secrets.json

@@ -1,0 +1,2 @@
+# Architecture
+App references Core and Inventory. Inventory references Core. Core owns the identity record, profile serialization, provider contract and cooperating test client. Tests reference Core. The WPF app currently uses code-behind; migrate to MVVM after successful smoke testing. Inventory reads WMI only and returns the first available disk serial. Synthetic IDs use a LAB prefix and are never passed to unrelated applications. No system state changes are required.
