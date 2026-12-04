@@ -2,7 +2,15 @@
 
 ## Unreleased
 
-Milestone 8 is local work on top of commit 92d1bc6. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
+Milestone 9 is local review work on top of commit 0bae246. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
+
+- Bound endpoint connections, added server read and write deadlines, and report an unexpected listener stop.
+- Versioned the pipe protocol, reject unexpected properties and inconsistent responses, and compare verify results to the submitted request id and field.
+- Count a successful request only after the Success response is written. A failed write is Transport and does not claim the client received it.
+
+## 0bae246
+
+Milestone 8 was committed as 0bae246 and pushed to origin/main. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
 
 - Added HardwareIdentityLab.TestClient.exe, a separate console process, and an opt-in current-user named pipe that serves only the selected synthetic profile.
 - Added the request activity panel and tests for validation, profile changes, shutdown, and a separate-process verification run.

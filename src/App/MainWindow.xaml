@@ -97,7 +97,7 @@
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Request activity"/>
-            <TextBlock Style="{StaticResource CardSubtitle}" Text="Opt-in synthetic responses for the separate test executable"/>
+            <TextBlock Style="{StaticResource CardSubtitle}" TextWrapping="Wrap" Text="Successful counts a response written to the pipe. It does not show that the client received or accepted it."/>
             <TextBlock AutomationProperties.AutomationId="EndpointState" Text="{Binding EndpointState, Mode=OneWay}"/>
             <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
               <TextBlock Foreground="{StaticResource MutedText}" Text="Received"/>

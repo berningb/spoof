@@ -103,9 +103,9 @@ PASS Profile request 2
 OVERALL PASS
 ```
 
-The request activity panel shows the same eight requests. Counts read Received 8, Successful 8, Rejected 0, with endpoint state "Endpoint listening for the current user." Each row has a timestamp, a request id such as verify-1-DeviceId, the field, the synthetic response, status Success, and a duration in milliseconds. For a single field, the response is that synthetic id. For the profile request, the response is the label and the three ids. An illustration of a device response is LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa. That illustration is the shape of a lab id, not a value read from this computer. The live row shows the id from the profile you generated or loaded.
+The request activity panel shows the same eight requests. Counts read Received 8, Successful 8, Rejected 0, with endpoint state "Endpoint listening for the current user." Successful means the server wrote a Success response to the pipe. It does not mean the client received that response or that the client accepted it. Each row has a timestamp, a request id such as verify-1-DeviceId, the field, the synthetic response, status Success, and a duration in milliseconds. For a single field, the response is that synthetic id. For the profile request, the response is the label and the three ids. An illustration of a device response is LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa. That illustration is the shape of a lab id, not a value read from this computer. The live row shows the id from the profile you generated or loaded.
 
-Exit code 1 means a comparison failed and the output contains FAIL and OVERALL FAIL. Exit code 2 means the endpoint was not started, the profile was missing or invalid, or the request was rejected. Those cases print an ERROR line. `ERROR No synthetic profile is selected.` is the controlled result when the endpoint is listening and no valid synthetic profile is selected. `ERROR Could not connect to the test client endpoint.` is the result after Stop or after the window closes.
+Exit code 1 means a comparison failed and the output contains FAIL and OVERALL FAIL. A response whose request id or field does not match the request is a comparison failure, not a pass. Exit code 2 means the endpoint was not started, the profile was missing or invalid, the request was rejected, or the response was structurally inconsistent. Those cases print an ERROR line. `ERROR No synthetic profile is selected.` is the controlled result when the endpoint is listening and no valid synthetic profile is selected. `ERROR Could not connect to the test client endpoint.` is the result after Stop or after the window closes. `ERROR The response was inconsistent.` means the response did not match the strict response schema.
 
 Repeat the verify command after Read inventory. The same expected file should still pass. A failed load leaves the previous responses in place. Generate or load a different valid profile and the next verify against the old file fails until you point `--expected` at the new profile.
 
@@ -117,7 +117,7 @@ Inventory queries are read-only. The inventory service holds raw identifier valu
 
 Real device, board, and disk serial values are presented as Hidden. Blank and missing values stay Unavailable. A LAB prefix is masked when `Synthetic` is false. Model, capacity, and interface type are shown because they are not used as the masked identifiers. Disk capacity is a gibibyte value with two decimal places when the WMI size is a byte count.
 
-Unexpected inventory and profile failures use fixed sentences. Known profile failures keep the messages `Malformed profile JSON`, `Invalid lab profile`, and `Profile exceeds size limit`. Exception text is not copied into the status line. The application does not write a diagnostic log. Request activity stays in memory, keeps the newest 50 rows, and is not written to disk. The pipe response contains only the request id, field, status, synthetic value or profile, and a fixed error sentence. It does not contain inventory fields.
+Unexpected inventory and profile failures use fixed sentences. Known profile failures keep the messages `Malformed profile JSON`, `Invalid lab profile`, and `Profile exceeds size limit`. Exception text is not copied into the status line. The application does not write a diagnostic log. Request activity stays in memory, keeps the newest 50 rows, and is not written to disk. The pipe message is protocol version 1. A request has exactly `Version`, `RequestId`, and `Field`. A response has only `Version`, `RequestId`, `Field`, `Status`, `Value`, `Profile`, and `Error`, and only the combination allowed for that status. It does not contain inventory fields. Profile files are unchanged and do not carry a protocol version.
 
 These guarantees do not hide model, capacity, or interface text. They also do not stop a WMI query that has already started.
 
@@ -136,7 +136,7 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 | framework-dependent | .NET 10 Windows Desktop Runtime for win-x64 | Smaller download. The target machine must already have the runtime. |
 | self-contained | 64-bit Windows | Larger download. The runtime travels with the application. It is not trimmed. |
 
-`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip from the latest local publish. The 1.0.0-rc.1 checksums remain in the Milestone 7 section of `PROGRESS.md`. A later local publish that includes the test client is recorded under Milestone 8 and is not a tagged release.
+`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip from the latest local publish. The 1.0.0-rc.1 checksums remain in the Milestone 7 section of `PROGRESS.md`. Later local publishes are recorded in `PROGRESS.md` and are not a tagged release.
 
 ## Troubleshooting
 
@@ -159,10 +159,11 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 - The test-client sentence stays until a different profile is generated or loaded, or until the client is run again.
 - Model, capacity, and interface text are visible.
 - Live cancellation can lose the race when a WMI query finishes before Cancel is invoked.
-- The test client endpoint is opt-in, limited to the current user and elevation, and allows 8 pipe instances. It is not a system-wide hook and it does not answer arbitrary programs that do not speak this request format.
-- Request activity is memory only and drops rows after 50.
-- Milestone 8 is uncommitted. It is not a new package version, tag, or GitHub release.
+- The test client endpoint is opt-in, limited to the current user and elevation, and allows 8 pipe instances, with at most 7 connections being served at once. It is not a system-wide hook and it does not answer arbitrary programs that do not speak protocol version 1.
+- A request or response is at most 8192 bytes. The server reads and writes with a 5 second deadline. The client allows 3 seconds to connect and 5 seconds for each exchange. An idle client, an incomplete frame, invalid UTF-8, or a frame that stays oversized after 8192 extra discarded bytes closes that connection without an activity row.
+- Request activity is memory only. The window keeps the newest 50 rows, and pending UI notifications are also capped at 50. Received, successful, and rejected stay as running totals. Successful counts a Success response written to the pipe. It does not prove client receipt or client validation. A write that fails is Transport and counts as rejected.
+- Milestone 8 is commit 0bae246. Milestone 9 is uncommitted local review work. Neither one is a new package version, tag, or GitHub release.
 
 ## Milestones
 
-The committed candidate includes the functional baseline and Milestones 2 through 7. Milestone 7 is commit 92d1bc6. Milestone 8 is uncommitted local work. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.
+The committed candidate includes the functional baseline and Milestones 2 through 8. Milestone 7 is commit 92d1bc6. Milestone 8 is commit 0bae246. Milestone 9 is uncommitted local work. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.

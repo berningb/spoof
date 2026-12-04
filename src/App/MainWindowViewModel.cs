@@ -34,6 +34,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     private readonly RelayCommand startEndpointCommand;
     private readonly RelayCommand stopEndpointCommand;
     private readonly string endpointPipeName;
+    private readonly SynchronizationContext? uiContext;
+    private readonly Queue<SyntheticRequestRecord> pendingActivity = new();
     private string status = "Ready";
     private bool hasInventory;
     private bool inventoryStale;
@@ -51,6 +53,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     private bool hasTestClientResult;
     private string testClientResult = "";
     private SyntheticProfileEndpoint? endpoint;
+    private int endpointGeneration;
+    private int endpointStarting;
+    private int activityPosted;
     private int requestsReceived;
     private int requestsSucceeded;
     private int requestsRejected;
@@ -79,14 +84,15 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.testClient = testClient ?? throw new ArgumentNullException(nameof(testClient));
         this.endpointPipeName = string.IsNullOrWhiteSpace(endpointPipeName) ? SyntheticProfileEndpoint.PipeName : endpointPipeName;
+        uiContext = SynchronizationContext.Current;
         readInventoryCommand = new AsyncRelayCommand(BeginInventoryRead, Available);
         generateProfileCommand = new RelayCommand(GenerateProfile, Available);
         saveProfileCommand = new RelayCommand(SaveProfile, Available);
         loadProfileCommand = new RelayCommand(LoadProfile, Available);
         runTestClientCommand = new RelayCommand(RunTestClient, Available);
         cancelOperationCommand = new RelayCommand(CancelOperation, CanCancel);
-        startEndpointCommand = new RelayCommand(StartEndpoint, CanStartEndpoint);
-        stopEndpointCommand = new RelayCommand(StopEndpoint, CanStopEndpoint);
+        startEndpointCommand = new RelayCommand(BeginStartEndpoint, CanStartEndpoint);
+        stopEndpointCommand = new RelayCommand(BeginStopEndpoint, CanStopEndpoint);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -109,7 +115,10 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     public IReadOnlyList<PresentedDisk> Disks => disks;
 
-    public Identity? SelectedProfile => selectedProfile;
+    public Identity? SelectedProfile
+    {
+        get { lock (gate) return selectedProfile; }
+    }
 
     public bool HasProfile => hasProfile;
 
@@ -144,6 +153,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     public ICommand StartEndpointCommand => startEndpointCommand;
 
     public ICommand StopEndpointCommand => stopEndpointCommand;
+
+    internal Task EndpointSettled { get; private set; } = Task.CompletedTask;
+
+    internal ManualResetEventSlim? HoldProfileRead { get; set; }
+
+    internal int ProfileReads => Volatile.Read(ref profileReads);
+
+    private int profileReads;
 
     public bool EndpointListening
     {
@@ -181,6 +198,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     {
         get
         {
+            Interlocked.Increment(ref profileReads);
+            HoldProfileRead?.Wait(TimeSpan.FromSeconds(3));
             lock (gate)
             {
                 var profile = selectedProfile;
@@ -200,6 +219,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
             source = operationCts;
             current = endpoint;
             endpoint = null;
+            endpointGeneration++;
         }
 
         try
@@ -441,7 +461,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
-            if (selectedProfile is null)
+            Identity? profile;
+            lock (gate) profile = selectedProfile;
+            if (profile is null)
             {
                 SetStatus("Generate or load a profile first.");
                 return;
@@ -451,7 +473,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
             if (path is null) return;
             try
             {
-                store.Save(path, selectedProfile);
+                store.Save(path, profile);
                 SetStatus("Synthetic profile saved.");
             }
             catch (Exception ex)
@@ -493,14 +515,16 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         if (!TryEnter(OperationKind.Synchronous)) return;
         try
         {
-            if (selectedProfile is null)
+            Identity? profile;
+            lock (gate) profile = selectedProfile;
+            if (profile is null)
             {
                 SetStatus("Generate or load a profile first.");
                 return;
             }
 
             hasTestClientResult = true;
-            testClientResult = testClient.Describe(selectedProfile);
+            testClientResult = testClient.Describe(profile);
             Notify(nameof(HasTestClientResult), nameof(TestClientResult));
             SetStatus("Cooperating in-process test client only.");
         }
@@ -512,7 +536,7 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
 
     private bool CanStartEndpoint()
     {
-        lock (gate) return disposedFlag == 0 && endpoint is null;
+        lock (gate) return disposedFlag == 0 && endpoint is null && endpointStarting == 0;
     }
 
     private bool CanStopEndpoint()
@@ -520,42 +544,72 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
         lock (gate) return disposedFlag == 0 && endpoint is not null;
     }
 
-    private void StartEndpoint()
+    private void BeginStartEndpoint()
     {
         lock (gate)
         {
-            if (disposedFlag != 0 || endpoint is not null) return;
+            if (disposedFlag != 0 || endpoint is not null || endpointStarting != 0) return;
+            endpointStarting = 1;
         }
 
-        SyntheticProfileEndpoint created;
+        startEndpointCommand.RaiseCanExecuteChanged();
+        EndpointSettled = StartEndpointAsync();
+    }
+
+    private async Task StartEndpointAsync()
+    {
+        var generation = 0;
+        SyntheticProfileEndpoint? created = null;
         try
         {
-            created = SyntheticProfileEndpoint.Start(this, OnRequest, endpointPipeName);
-        }
-        catch (Exception)
-        {
-            SetStatus("Test client endpoint could not be started.");
-            return;
-        }
+            lock (gate)
+            {
+                if (disposedFlag != 0) return;
+                generation = ++endpointGeneration;
+            }
 
-        lock (gate)
-        {
-            if (disposedFlag != 0 || endpoint is not null)
+            created = await Task.Run(() => SyntheticProfileEndpoint.Start(
+                this,
+                record => DeliverRequest(record, generation),
+                endpointPipeName,
+                () => NoteEndpointStopped(created, generation)));
+            if (!created.IsListening)
             {
                 created.Dispose();
+                created = null;
+                SetStatus("Test client endpoint is no longer listening.");
                 return;
             }
 
-            endpoint = created;
-        }
+            lock (gate)
+            {
+                if (disposedFlag != 0 || endpoint is not null || generation != endpointGeneration)
+                {
+                    created.Dispose();
+                    created = null;
+                    return;
+                }
 
-        Notify(nameof(EndpointListening), nameof(EndpointState));
-        SetStatus("Test client endpoint is listening.");
-        startEndpointCommand.RaiseCanExecuteChanged();
-        stopEndpointCommand.RaiseCanExecuteChanged();
+                endpoint = created;
+            }
+
+            Notify(nameof(EndpointListening), nameof(EndpointState));
+            SetStatus("Test client endpoint is listening.");
+        }
+        catch (Exception)
+        {
+            created?.Dispose();
+            SetStatus("Test client endpoint could not be started.");
+        }
+        finally
+        {
+            lock (gate) endpointStarting = 0;
+            startEndpointCommand.RaiseCanExecuteChanged();
+            stopEndpointCommand.RaiseCanExecuteChanged();
+        }
     }
 
-    private void StopEndpoint()
+    private void BeginStopEndpoint()
     {
         SyntheticProfileEndpoint? current;
         lock (gate)
@@ -563,39 +617,104 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
             if (disposedFlag != 0 || endpoint is null) return;
             current = endpoint;
             endpoint = null;
+            endpointGeneration++;
         }
 
-        current.Dispose();
         Notify(nameof(EndpointListening), nameof(EndpointState));
         SetStatus("Test client endpoint stopped.");
         startEndpointCommand.RaiseCanExecuteChanged();
         stopEndpointCommand.RaiseCanExecuteChanged();
+        EndpointSettled = Task.Run(() => current.Dispose());
     }
 
-    private void OnRequest(SyntheticRequestRecord record)
+    private void NoteEndpointStopped(SyntheticProfileEndpoint? stopped, int generation)
     {
+        void Apply()
+        {
+            lock (gate)
+            {
+                if (stopped is null || !ReferenceEquals(endpoint, stopped) || generation != endpointGeneration) return;
+                endpoint = null;
+                endpointGeneration++;
+            }
+
+            Notify(nameof(EndpointListening), nameof(EndpointState));
+            SetStatus("Test client endpoint is no longer listening.");
+            startEndpointCommand.RaiseCanExecuteChanged();
+            stopEndpointCommand.RaiseCanExecuteChanged();
+        }
+
+        if (uiContext is null || ReferenceEquals(uiContext, SynchronizationContext.Current)) Apply();
+        else uiContext.Post(_ => Apply(), null);
+    }
+
+    internal void InterruptListenerForTests()
+    {
+        SyntheticProfileEndpoint? current;
+        lock (gate) current = endpoint;
+        current?.InterruptListenerForTests();
+    }
+
+    private void DeliverRequest(SyntheticRequestRecord record, int generation)
+    {
+        var drainNow = false;
         lock (gate)
         {
-            if (disposedFlag != 0) return;
+            if (disposedFlag != 0 || generation != endpointGeneration || endpoint is null) return;
             requestsReceived++;
             if (record.Status == SyntheticStatus.Success) requestsSucceeded++;
             else requestsRejected++;
-            var next = new List<SyntheticRequestRecord>(Math.Min(50, requestActivity.Count + 1)) { record };
-            foreach (var existing in requestActivity)
-            {
-                if (next.Count == 50) break;
-                next.Add(existing);
-            }
-
-            requestActivity = next;
+            pendingActivity.Enqueue(record);
+            while (pendingActivity.Count > 50) pendingActivity.Dequeue();
+            if (activityPosted != 0) return;
+            activityPosted = 1;
+            drainNow = uiContext is null || ReferenceEquals(uiContext, SynchronizationContext.Current);
         }
 
-        Notify(
-            nameof(RequestsReceived),
-            nameof(RequestsSucceeded),
-            nameof(RequestsRejected),
-            nameof(HasRequestActivity),
-            nameof(RequestActivity));
+        if (drainNow) DrainActivity();
+        else uiContext!.Post(_ => DrainActivity(), null);
+    }
+
+    private void DrainActivity()
+    {
+        while (true)
+        {
+            SyntheticRequestRecord[] batch;
+            lock (gate)
+            {
+                if (pendingActivity.Count == 0)
+                {
+                    activityPosted = 0;
+                    return;
+                }
+
+                batch = pendingActivity.ToArray();
+                pendingActivity.Clear();
+            }
+
+            lock (gate)
+            {
+                if (disposedFlag != 0) return;
+                foreach (var record in batch)
+                {
+                    var next = new List<SyntheticRequestRecord>(Math.Min(50, requestActivity.Count + 1)) { record };
+                    foreach (var existing in requestActivity)
+                    {
+                        if (next.Count == 50) break;
+                        next.Add(existing);
+                    }
+
+                    requestActivity = next;
+                }
+            }
+
+            Notify(
+                nameof(RequestsReceived),
+                nameof(RequestsSucceeded),
+                nameof(RequestsRejected),
+                nameof(HasRequestActivity),
+                nameof(RequestActivity));
+        }
     }
 
     private void ApplyInventory(PresentedInventory presented)
@@ -613,8 +732,12 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
     private void ApplyProfile(Identity profile)
     {
         if (Volatile.Read(ref disposedFlag) != 0) return;
-        var changed = selectedProfile != profile;
-        selectedProfile = profile;
+        bool changed;
+        lock (gate)
+        {
+            changed = selectedProfile != profile;
+            selectedProfile = profile;
+        }
         hasProfile = true;
         profileLabel = profile.Label;
         profileDeviceId = profile.DeviceId;

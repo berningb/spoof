@@ -6,15 +6,19 @@ namespace HardwareIdentityLab;
 public enum SyntheticPipeFailure
 {
     Connect,
-    Closed
+    Closed,
+    Protocol
 }
 
 public sealed class SyntheticPipeException : Exception
 {
     public SyntheticPipeException(SyntheticPipeFailure failure)
-        : base(failure == SyntheticPipeFailure.Connect
-            ? "Could not connect to the test client endpoint."
-            : "The test client endpoint closed.")
+        : base(failure switch
+        {
+            SyntheticPipeFailure.Connect => "Could not connect to the test client endpoint.",
+            SyntheticPipeFailure.Protocol => "The response was inconsistent.",
+            _ => "The test client endpoint closed."
+        })
     {
         Failure = failure;
     }
@@ -81,7 +85,8 @@ public static class SyntheticPipeClient
         await stream.WriteAsync(payload, cancellationToken);
         await stream.FlushAsync(cancellationToken);
         var response = await ReadLineAsync(stream, cancellationToken);
-        if (response.Closed || response.Overflow) throw new SyntheticPipeException(SyntheticPipeFailure.Closed);
+        if (response.Closed || response.Overflow || response.Abandoned || response.InvalidEncoding)
+            throw new SyntheticPipeException(response.InvalidEncoding ? SyntheticPipeFailure.Protocol : SyntheticPipeFailure.Closed);
         return response.Text;
     }
 
@@ -91,35 +96,62 @@ public static class SyntheticPipeClient
         return await ExchangeAsync(stream, requestId, field, timeout, cancellationToken);
     }
 
-    internal readonly record struct PipeRead(string Text, bool Overflow, bool Closed);
+    internal readonly record struct PipeRead(string Text, bool Overflow, bool Closed, bool InvalidEncoding, bool Abandoned);
 
     internal static async Task<PipeRead> ReadLineAsync(Stream stream, CancellationToken cancellationToken)
     {
         using var buffer = new MemoryStream();
         var one = new byte[1];
         var overflow = false;
-        var any = false;
+        var discarded = 0;
         while (true)
         {
             var read = await stream.ReadAsync(one.AsMemory(0, 1), cancellationToken);
-            if (read == 0) return new PipeRead("", overflow, !any);
-            any = true;
+            if (read == 0)
+                return new PipeRead("", overflow, true, false, false);
             if (one[0] == (byte)'\n')
             {
-                if (overflow) return new PipeRead("", true, false);
-                var text = Encoding.UTF8.GetString(buffer.ToArray());
-                if (text.EndsWith('\r')) text = text[..^1];
-                return new PipeRead(text, false, false);
+                if (overflow) return new PipeRead("", true, false, false, false);
+                if (!TryDecode(buffer.ToArray(), out var text))
+                    return new PipeRead("", false, false, true, false);
+                return new PipeRead(text, false, false, false, false);
+            }
+
+            if (overflow)
+            {
+                discarded++;
+                if (discarded > SyntheticMessages.MaxDiscardBytes)
+                    return new PipeRead("", true, false, false, true);
+                continue;
             }
 
             if (buffer.Length >= SyntheticMessages.MaxMessageBytes)
             {
                 overflow = true;
                 buffer.SetLength(0);
+                discarded = 1;
+                if (discarded > SyntheticMessages.MaxDiscardBytes)
+                    return new PipeRead("", true, false, false, true);
                 continue;
             }
 
-            if (!overflow) buffer.WriteByte(one[0]);
+            buffer.WriteByte(one[0]);
+        }
+    }
+
+    private static bool TryDecode(byte[] bytes, out string text)
+    {
+        text = "";
+        try
+        {
+            text = Encoding.GetEncoding("utf-8", EncoderFallback.ExceptionFallback, DecoderFallback.ExceptionFallback).GetString(bytes);
+            if (text.EndsWith('\r')) text = text[..^1];
+            return true;
+        }
+        catch (DecoderFallbackException)
+        {
+            text = "";
+            return false;
         }
     }
 }

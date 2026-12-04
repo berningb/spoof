@@ -8,6 +8,25 @@ public static class ClientMarker
     public static readonly string Location = typeof(ClientMarker).Assembly.Location;
 }
 
+public static class SyntheticVerification
+{
+    public static bool Matches(Identity expected, string requestId, string requestedField, SyntheticResponse response)
+    {
+        if (response.Version != SyntheticMessages.ProtocolVersion) return false;
+        if (!string.Equals(response.RequestId, requestId, StringComparison.Ordinal)) return false;
+        if (!string.Equals(response.Field, requestedField, StringComparison.Ordinal)) return false;
+        if (response.Status != SyntheticStatus.Success || response.Error is not null) return false;
+        return requestedField switch
+        {
+            SyntheticFields.DeviceId => response.Profile is null && response.Value == expected.DeviceId,
+            SyntheticFields.BoardId => response.Profile is null && response.Value == expected.BoardId,
+            SyntheticFields.DiskId => response.Profile is null && response.Value == expected.DiskId,
+            SyntheticFields.Profile => response.Value is null && response.Profile == expected,
+            _ => false
+        };
+    }
+}
+
 public static class Program
 {
     public static int Main(string[] args) => RunAsync(args).GetAwaiter().GetResult();
@@ -102,6 +121,11 @@ public static class Program
                     {
                         response = await SyntheticPipeClient.ExchangeAsync(stream, $"verify-{round}-{field}", field, TimeSpan.FromSeconds(5), CancellationToken.None);
                     }
+                    catch (SyntheticPipeException ex) when (ex.Failure == SyntheticPipeFailure.Protocol)
+                    {
+                        Console.WriteLine("ERROR The response was inconsistent.");
+                        return 2;
+                    }
                     catch (SyntheticPipeException)
                     {
                         Console.WriteLine("ERROR The test client endpoint closed.");
@@ -120,7 +144,8 @@ public static class Program
                         return 2;
                     }
 
-                    var pass = Matches(expected, response);
+                    var requestId = $"verify-{round}-{field}";
+                    var pass = SyntheticVerification.Matches(expected, requestId, field, response);
                     Console.WriteLine($"{(pass ? "PASS" : "FAIL")} {field} request {round}");
                     if (!pass) failed = true;
                 }
@@ -130,15 +155,6 @@ public static class Program
             return failed ? 1 : 0;
         }
     }
-
-    private static bool Matches(Identity expected, SyntheticResponse response) => response.Field switch
-    {
-        SyntheticFields.DeviceId => response.Value == expected.DeviceId && response.Profile is null,
-        SyntheticFields.BoardId => response.Value == expected.BoardId && response.Profile is null,
-        SyntheticFields.DiskId => response.Value == expected.DiskId && response.Profile is null,
-        SyntheticFields.Profile => response.Profile == expected && response.Value is null,
-        _ => false
-    };
 
     private static void Usage() =>
         Console.WriteLine("ERROR Use: HardwareIdentityLab.TestClient verify --expected <profile.json> [--repeat <count>] [--pipe <name>]");

@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.IO.Pipes;
+using System.Text;
 using HardwareIdentityLab;
+using HardwareIdentityLab.TestClientApp;
 using Xunit;
 
 public class TestClientProcessTests
@@ -86,6 +89,107 @@ public class TestClientProcessTests
         {
             File.Delete(path);
             File.Delete(invalid);
+        }
+    }
+
+    [Fact]
+    public void IncorrectCorrelationCannotPass()
+    {
+        var expected = Profiles.Generate("Expected");
+        var matching = new SyntheticResponse("verify-1-DeviceId", SyntheticFields.DeviceId, SyntheticStatus.Success, expected.DeviceId, null, null);
+        Assert.True(SyntheticVerification.Matches(expected, "verify-1-DeviceId", SyntheticFields.DeviceId, matching));
+
+        var wrongId = matching with { RequestId = "other-id" };
+        Assert.False(SyntheticVerification.Matches(expected, "verify-1-DeviceId", SyntheticFields.DeviceId, wrongId));
+
+        var wrongField = new SyntheticResponse("verify-1-DeviceId", SyntheticFields.BoardId, SyntheticStatus.Success, expected.BoardId, null, null);
+        Assert.False(SyntheticVerification.Matches(expected, "verify-1-DeviceId", SyntheticFields.DeviceId, wrongField));
+        Assert.False(SyntheticVerification.Matches(expected, "verify-1-DeviceId", SyntheticFields.BoardId, matching));
+    }
+
+    [Fact]
+    public async Task AMismatchedFieldOrRequestIdCannotProducePass()
+    {
+        var expected = Profiles.Generate("Hostile");
+        var path = TempProfile();
+        var pipe = Pipe();
+        try
+        {
+            Profiles.Save(path, expected);
+            await using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var serving = Task.Run(async () =>
+            {
+                try
+                {
+                    await server.WaitForConnectionAsync();
+                    while (server.IsConnected)
+                    {
+                        var read = await SyntheticPipeClient.ReadLineAsync(server, CancellationToken.None);
+                        if (read.Closed || read.Abandoned || read.InvalidEncoding || read.Overflow) return;
+                        var response = new SyntheticResponse("other-id", SyntheticFields.BoardId, SyntheticStatus.Success, expected.BoardId, null, null);
+                        var payload = Encoding.UTF8.GetBytes(SyntheticMessages.Serialize(response) + "\n");
+                        await server.WriteAsync(payload);
+                        await server.FlushAsync();
+                    }
+                }
+                catch (Exception)
+                {
+                }
+            });
+            var result = await Launch("verify", "--expected", path, "--repeat", "1", "--pipe", pipe);
+            try
+            {
+                await serving.WaitAsync(TimeSpan.FromSeconds(3));
+            }
+            catch (TimeoutException)
+            {
+            }
+
+            Assert.Equal(1, result.Code);
+            Assert.Contains("FAIL DeviceId request 1", result.Output, StringComparison.Ordinal);
+            Assert.Contains("OVERALL FAIL", result.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("PASS", result.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
+        }
+    }
+
+    [Fact]
+    public async Task AnInconsistentResponseCannotProducePass()
+    {
+        var expected = Profiles.Generate("Inconsistent");
+        var path = TempProfile();
+        var pipe = Pipe();
+        try
+        {
+            Profiles.Save(path, expected);
+            await using var server = new NamedPipeServerStream(pipe, PipeDirection.InOut, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            var serving = Task.Run(async () =>
+            {
+                try
+                {
+                    await server.WaitForConnectionAsync();
+                    var read = await SyntheticPipeClient.ReadLineAsync(server, CancellationToken.None);
+                    if (read.Closed) return;
+                    var line = "{\"Version\":1,\"RequestId\":\"verify-1-DeviceId\",\"Field\":\"DeviceId\",\"Status\":\"Success\",\"Value\":\"" + expected.DeviceId + "\",\"Error\":\"hidden\"}\n";
+                    await server.WriteAsync(Encoding.UTF8.GetBytes(line));
+                    await server.FlushAsync();
+                }
+                catch (Exception)
+                {
+                }
+            });
+            var result = await Launch("verify", "--expected", path, "--repeat", "1", "--pipe", pipe);
+            await serving.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.Equal(2, result.Code);
+            Assert.Contains("ERROR The response was inconsistent.", result.Output, StringComparison.Ordinal);
+            Assert.DoesNotContain("PASS", result.Output, StringComparison.Ordinal);
+        }
+        finally
+        {
+            File.Delete(path);
         }
     }
 

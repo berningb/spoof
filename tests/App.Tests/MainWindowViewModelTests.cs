@@ -843,13 +843,14 @@ public class MainWindowViewModelTests
         Assert.False(model.HasRequestActivity);
 
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
         Assert.Equal("Test client endpoint is listening.", model.Status);
         Assert.True(model.EndpointListening);
         Assert.False(model.StartEndpointCommand.CanExecute(null));
         Assert.True(model.StopEndpointCommand.CanExecute(null));
 
         var response = await Ask(pipe, SyntheticFields.DeviceId, "panel-1");
+        await WaitReceived(model, 1);
         Assert.Equal(SyntheticStatus.Success, response.Status);
         Assert.Equal(profile.DeviceId, response.Value);
         Assert.Null(response.Profile);
@@ -864,7 +865,7 @@ public class MainWindowViewModelTests
         Assert.EndsWith(" ms", row.Duration, StringComparison.Ordinal);
         Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$", row.Timestamp);
 
-        model.StopEndpointCommand.Execute(null);
+        await Stopped(model);
         Assert.Equal("Test client endpoint stopped.", model.Status);
         Assert.False(model.EndpointListening);
         await Assert.ThrowsAsync<SyntheticPipeException>(() => Ask(pipe, SyntheticFields.DeviceId, "panel-2"));
@@ -880,13 +881,14 @@ public class MainWindowViewModelTests
         var pipe = UniquePipe();
         var model = Create(profiles: generator, pipeName: pipe);
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
 
         var before = await Ask(pipe, SyntheticFields.DeviceId, "gen-1");
         generator.Profile = second;
         model.GenerateProfileCommand.Execute(null);
         var after = await Ask(pipe, SyntheticFields.DeviceId, "gen-2");
 
+        await WaitReceived(model, 2);
         Assert.Equal(first.DeviceId, before.Value);
         Assert.Equal(second.DeviceId, after.Value);
         Assert.NotEqual(before.Value, after.Value);
@@ -906,7 +908,7 @@ public class MainWindowViewModelTests
         var pipe = UniquePipe();
         var model = Create(profiles: new RecordingGenerator { Profile = saved }, store: store, dialogs: dialogs, pipeName: pipe);
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
 
         var original = await Ask(pipe, SyntheticFields.DiskId, "load-1");
         model.LoadProfileCommand.Execute(null);
@@ -930,12 +932,13 @@ public class MainWindowViewModelTests
         var pipe = UniquePipe();
         var model = Create(inventory, new RecordingGenerator { Profile = profile }, pipeName: pipe);
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
 
         var before = await Ask(pipe, SyntheticFields.Profile, "inv-1");
         model.ReadInventoryCommand.Execute(null);
         await Wait(model.Operation);
         var after = await Ask(pipe, SyntheticFields.DeviceId, "inv-2");
+        await WaitReceived(model, 2);
         var wire = SyntheticMessages.Serialize(before) + SyntheticMessages.Serialize(after);
 
         Assert.Equal(profile, before.Profile);
@@ -958,7 +961,7 @@ public class MainWindowViewModelTests
         var pipe = UniquePipe();
         var model = Create(profiles: new RecordingGenerator { Profile = profile }, store: store, dialogs: dialogs, pipeName: pipe);
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
 
         var before = await Ask(pipe, SyntheticFields.BoardId, "fail-1");
         model.LoadProfileCommand.Execute(null);
@@ -977,7 +980,7 @@ public class MainWindowViewModelTests
         var pipe = UniquePipe();
         var model = Create(pipeName: pipe);
         model.GenerateProfileCommand.Execute(null);
-        model.StartEndpointCommand.Execute(null);
+        await Started(model);
         var selected = await Ask(pipe, SyntheticFields.DeviceId, "close-1");
         Assert.Equal(SyntheticStatus.Success, selected.Status);
 
@@ -986,9 +989,10 @@ public class MainWindowViewModelTests
         Assert.True(closed.Failure is SyntheticPipeFailure.Connect or SyntheticPipeFailure.Closed);
 
         var restarted = Create(pipeName: pipe);
-        restarted.StartEndpointCommand.Execute(null);
+        await Started(restarted);
         Assert.Equal("Test client endpoint is listening.", restarted.Status);
         var missing = await Ask(pipe, SyntheticFields.Profile, "restart-1");
+        await WaitReceived(restarted, 1);
         Assert.Equal(SyntheticStatus.NoProfile, missing.Status);
         Assert.Equal("No synthetic profile is selected.", missing.Error);
         Assert.Null(missing.Value);
@@ -997,6 +1001,195 @@ public class MainWindowViewModelTests
         Assert.Equal(0, restarted.RequestsSucceeded);
         Assert.Equal(1, restarted.RequestsRejected);
         restarted.Dispose();
+    }
+
+    [Fact]
+    public async Task RepeatedEndpointStartAndStopReleasesThePipe()
+    {
+        var profile = Profiles.Generate("Repeat");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        for (var round = 0; round < 4; round++)
+        {
+            await Started(model);
+            Assert.True(model.EndpointListening);
+            var response = await Ask(pipe, SyntheticFields.DeviceId, "repeat-" + round);
+            Assert.Equal(profile.DeviceId, response.Value);
+            await Stopped(model);
+            Assert.False(model.EndpointListening);
+            Assert.Equal("Test client endpoint stopped.", model.Status);
+        }
+
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task UnexpectedListenerStopIsVisibleAndAStoppedEndpointCannotUpdateTheNextOne()
+    {
+        var profile = Profiles.Generate("Listen");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        await Started(model);
+        model.InterruptListenerForTests();
+        for (var attempt = 0; attempt < 50 && model.EndpointListening; attempt++)
+            await Task.Delay(20);
+
+        Assert.False(model.EndpointListening);
+        Assert.Equal("Test client endpoint is no longer listening.", model.Status);
+        Assert.Equal(0, model.RequestsReceived);
+
+        await Started(model);
+        Assert.Equal("Test client endpoint is listening.", model.Status);
+        var response = await Ask(pipe, SyntheticFields.BoardId, "listen-2");
+        await WaitReceived(model, 1);
+        Assert.Equal(profile.BoardId, response.Value);
+        Assert.Equal(1, model.RequestsSucceeded);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task ACallbackFromAStoppedEndpointDoesNotChangeTheCounters()
+    {
+        var profile = Profiles.Generate("Stale");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        using var hold = new ManualResetEventSlim(false);
+        model.HoldProfileRead = hold;
+        await Started(model);
+        var pending = Ask(pipe, SyntheticFields.DeviceId, "stale-1");
+        for (var attempt = 0; attempt < 50 && model.ProfileReads == 0; attempt++)
+            await Task.Delay(20);
+
+        Assert.True(model.ProfileReads > 0);
+        model.StopEndpointCommand.Execute(null);
+        hold.Set();
+        await model.EndpointSettled;
+        try
+        {
+            await pending;
+        }
+        catch (SyntheticPipeException)
+        {
+        }
+
+        await Task.Delay(100);
+        Assert.Equal(0, model.RequestsReceived);
+        Assert.Equal(0, model.RequestsSucceeded);
+        Assert.Equal(0, model.RequestsRejected);
+        Assert.Empty(model.RequestActivity);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task ActivityCountersStayCompleteWhileTheDisplayAndPendingQueueStayBounded()
+    {
+        var profile = Profiles.Generate("Bound");
+        var pipe = UniquePipe();
+        var previous = SynchronizationContext.Current;
+        var context = new QueuedContext();
+        SynchronizationContext.SetSynchronizationContext(context);
+        MainWindowViewModel model;
+        try
+        {
+            model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        model.GenerateProfileCommand.Execute(null);
+        await Started(model);
+        try
+        {
+            for (var index = 0; index < 60; index++)
+            {
+                var response = await Ask(pipe, SyntheticFields.DiskId, "cap-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture));
+                Assert.Equal(profile.DiskId, response.Value);
+            }
+
+            Assert.Equal(60, model.RequestsReceived);
+            Assert.Equal(60, model.RequestsSucceeded);
+            Assert.Equal(0, model.RequestsRejected);
+            Assert.Empty(model.RequestActivity);
+            var posted = Assert.Single(context.Posts);
+            posted(null);
+            Assert.Equal(50, model.RequestActivity.Count);
+            Assert.Equal("cap-59", model.RequestActivity[0].RequestId);
+            Assert.Equal("cap-10", model.RequestActivity[49].RequestId);
+            model.Dispose();
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+    }
+
+    [Fact]
+    public async Task ConcurrentProfileChangesPublishAWholeSyntheticProfile()
+    {
+        var pipe = UniquePipe();
+        var profiles = new DistinctGenerator();
+        var model = Create(profiles: profiles, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        await Started(model);
+        var swapping = Task.Run(() =>
+        {
+            for (var index = 0; index < 6; index++)
+                model.GenerateProfileCommand.Execute(null);
+        });
+        var responses = await Task.WhenAll(Enumerable.Range(0, 6).Select(index =>
+            Ask(pipe, SyntheticFields.Profile, "mix-" + index.ToString(System.Globalization.CultureInfo.InvariantCulture))));
+        await swapping;
+        await WaitReceived(model, 6);
+        Assert.All(responses, response =>
+        {
+            Assert.Equal(SyntheticStatus.Success, response.Status);
+            Assert.NotNull(response.Profile);
+            Assert.True(Profiles.Valid(response.Profile));
+            Assert.Contains(response.Profile, profiles.Created);
+        });
+        model.Dispose();
+    }
+
+    private sealed class QueuedContext : SynchronizationContext
+    {
+        public List<SendOrPostCallback> Posts { get; } = [];
+
+        public override void Post(SendOrPostCallback callback, object? state) => Posts.Add(callback);
+    }
+
+    private sealed class DistinctGenerator : IProfileGenerator
+    {
+        public List<Identity> Created { get; } = [];
+
+        public Identity Generate(string label)
+        {
+            var profile = Profiles.Generate(label);
+            lock (Created) Created.Add(profile);
+            return profile;
+        }
+    }
+
+    private static async Task Started(MainWindowViewModel model)
+    {
+        model.StartEndpointCommand.Execute(null);
+        await model.EndpointSettled;
+    }
+
+    private static async Task Stopped(MainWindowViewModel model)
+    {
+        model.StopEndpointCommand.Execute(null);
+        await model.EndpointSettled;
+    }
+
+    private static async Task WaitReceived(MainWindowViewModel model, int count)
+    {
+        for (var attempt = 0; attempt < 50 && model.RequestsReceived < count; attempt++)
+            await Task.Delay(20);
     }
 
     private static string UniquePipe() => "hil" + Guid.NewGuid().ToString("N");

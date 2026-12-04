@@ -9,4 +9,12 @@
   <ItemGroup>
     <ProjectReference Include="../Core/Core.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>Channel.Tests</_Parameter1>
+    </AssemblyAttribute>
+    <AssemblyAttribute Include="System.Runtime.CompilerServices.InternalsVisibleTo">
+      <_Parameter1>TestClient.Tests</_Parameter1>
+    </AssemblyAttribute>
+  </ItemGroup>
 </Project>

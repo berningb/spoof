@@ -66,20 +66,20 @@ public class SyntheticChannelTests
         Assert.Equal("(invalid)", malformed.RequestId);
         Assert.Equal("Request is malformed.", malformed.Error);
 
-        var unknown = SyntheticMessages.Accept("{\"RequestId\":\"known-1\",\"Field\":\"Serial\"}", profile, false);
+        var unknown = SyntheticMessages.Accept("{\"Version\":1,\"RequestId\":\"known-1\",\"Field\":\"Serial\"}", profile, false);
         Assert.Equal("known-1", unknown.RequestId);
         Assert.Equal(SyntheticFields.Unknown, unknown.Field);
         Assert.Equal("Unknown request field.", unknown.Error);
 
         var evilId = new string('Z', 80);
-        var badId = SyntheticMessages.Accept($"{{\"RequestId\":\"{evilId}\",\"Field\":\"DeviceId\"}}", profile, false);
+        var badId = SyntheticMessages.Accept($"{{\"Version\":1,\"RequestId\":\"{evilId}\",\"Field\":\"DeviceId\"}}", profile, false);
         Assert.Equal("(rejected)", badId.RequestId);
         Assert.DoesNotContain(evilId, SyntheticMessages.Serialize(badId), StringComparison.Ordinal);
 
-        var smuggled = SyntheticMessages.Accept("{\"RequestId\":\"known-2\",\"Field\":\"DeviceId\",\"Serial\":\"fixture-should-not-echo\"}", profile, false);
+        var smuggled = SyntheticMessages.Accept("{\"Version\":1,\"RequestId\":\"known-2\",\"Field\":\"DeviceId\",\"Serial\":\"fixture-should-not-echo\"}", profile, false);
         var json = SyntheticMessages.Serialize(smuggled);
-        Assert.Equal(SyntheticStatus.Success, smuggled.Status);
-        Assert.Equal(profile.DeviceId, smuggled.Value);
+        Assert.Equal(SyntheticStatus.Rejected, smuggled.Status);
+        Assert.Null(smuggled.Value);
         Assert.DoesNotContain("fixture-should-not-echo", json, StringComparison.Ordinal);
         Assert.True(SyntheticMessages.AllowsOnlySyntheticProperties(json));
 
