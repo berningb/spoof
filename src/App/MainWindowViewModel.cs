@@ -782,8 +782,14 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, I
             if (!publish) return;
             Notify(nameof(EndpointListening), nameof(EndpointState));
             SetStatus("Test client endpoint stopped.");
-            startEndpointCommand.RaiseCanExecuteChanged();
-            stopEndpointCommand.RaiseCanExecuteChanged();
+            void RaiseStoppedCommands()
+            {
+                startEndpointCommand.RaiseCanExecuteChanged();
+                stopEndpointCommand.RaiseCanExecuteChanged();
+            }
+
+            if (uiContext is null || ReferenceEquals(uiContext, SynchronizationContext.Current)) RaiseStoppedCommands();
+            else uiContext.Post(_ => RaiseStoppedCommands(), null);
         });
     }
 

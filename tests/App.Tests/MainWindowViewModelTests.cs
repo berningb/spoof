@@ -1209,6 +1209,37 @@ public class MainWindowViewModelTests
     }
 
     [Fact]
+    public async Task StoppingPostsTheCommandRefreshOntoTheUiContext()
+    {
+        var context = new QueuedContext();
+        var previous = SynchronizationContext.Current;
+        SynchronizationContext.SetSynchronizationContext(context);
+        MainWindowViewModel model;
+        try
+        {
+            model = Create(pipeName: UniquePipe());
+        }
+        finally
+        {
+            SynchronizationContext.SetSynchronizationContext(previous);
+        }
+
+        var raised = 0;
+        model.StartEndpointCommand.CanExecuteChanged += (_, _) => raised++;
+        await Started(model);
+        var beforeStop = raised;
+        model.StopEndpointCommand.Execute(null);
+        await model.EndpointSettled;
+        Assert.Equal("Endpoint stopped.", model.EndpointState);
+        Assert.True(model.StartEndpointCommand.CanExecute(null));
+        Assert.Equal(beforeStop + 1, raised);
+        Assert.NotEmpty(context.Posts);
+        foreach (var post in context.Posts.ToArray()) post(null);
+        Assert.True(raised > beforeStop + 1);
+        model.Dispose();
+    }
+
+    [Fact]
     public async Task ClosingDuringStartDisposesThePendingEndpoint()
     {
         var profile = Profiles.Generate("CloseStart");
