@@ -33,11 +33,15 @@ public class MaskingTests
     }
 
     [Fact]
-    public void LeavesLabPrefixVisibleEvenWhenNotMarkedSynthetic()
+    public void MasksLabPrefixWhenNotMarkedSynthetic()
     {
         var text = IdentityPresentation.Format(new Identity("Local inventory", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "fixture-board", "Unavailable", false));
 
-        Assert.Contains("LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", text);
+        Assert.Equal(IdentityPresentation.HiddenValue, IdentityPresentation.Mask("LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"));
+        Assert.DoesNotContain("LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", text);
         Assert.DoesNotContain("fixture-board", text);
+        Assert.Contains(IdentityPresentation.HiddenValue, text);
+        Assert.Contains("Unavailable", text);
+        Assert.Contains("\"Synthetic\": false", text);
     }
 }

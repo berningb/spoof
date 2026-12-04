@@ -1,2 +1,2 @@
 # Tests
-Agent: create xUnit projects and a cooperating test client. Use synthetic fixtures rather than real hardware identifiers in committed tests.
+Core.Tests, Inventory.Tests, and App.Tests are xUnit projects. Use synthetic fixtures and fakes rather than live hardware identifiers or file dialogs.

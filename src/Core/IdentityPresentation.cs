@@ -18,7 +18,6 @@ public static class IdentityPresentation
     public static string Mask(string? value)
     {
         if (string.IsNullOrWhiteSpace(value) || value == "Unavailable") return "Unavailable";
-        if (value.StartsWith("LAB-", StringComparison.Ordinal)) return value;
         return HiddenValue;
     }
 }

@@ -1,17 +1,46 @@
 # Hardware Identity Lab
-Windows .NET 10 WPF starter with read-only WMI inventory and explicitly cooperating synthetic test client. LAB-prefixed identifiers are intentionally not real hardware serials. No system-wide modifications.
 
-## Start
-Extract, open this folder in Cursor, and read AGENTS.md and docs/HANDOFF.md. Install the .NET 10 SDK from Microsoft if needed, with approval. In PowerShell run:
+Windows .NET 10 WPF application for read-only hardware inventory and explicitly cooperating synthetic test profiles. It does not change hardware, registry, or operating system identifiers, and it does not modify other processes.
+
+Verified locally on Windows NT 10.0.26300 x64 with .NET SDK 10.0.404. The repository is https://github.com/berningb/spoof.git.
+
+## Architecture
+
+The App project is the WPF window. `MainWindow` creates the production services and binds to `MainWindowViewModel`. The view model owns status text, output text, the selected synthetic profile, and the five commands. Code-behind stays at startup.
+
+Core owns the identity record, profile validation and JSON persistence, presentation masking, and the cooperating test client. Inventory owns read-only WMI access. `WindowsInventory` is the production inventory provider. Tests do not query live hardware.
+
+`Synthetic` is the only flag that shows identifier values. Real inventory values are presented as Hidden. Blank and unavailable values stay Unavailable. A LAB prefix is masked when `Synthetic` is false.
+
+## Tests
+
+`scripts/Test.ps1` runs three xUnit projects:
+
+- Core.Tests covers profile generation, validation, persistence limits, and masking.
+- Inventory.Tests covers WMI result handling with fake queries.
+- App.Tests covers the view model with fake services. Those tests do not open file dialogs or read live hardware.
+
+## Run
+
+From the repository root in PowerShell:
+
 ```powershell
- dotnet --info
- .\scripts\Build.ps1
- .\scripts\Test.ps1
- dotnet run --project src/App/App.csproj
+.\scripts\Verify.ps1
+.\scripts\Build.ps1
+.\scripts\Test.ps1
+dotnet run --project src/App/App.csproj
 ```
-If scripts are blocked, use the equivalent dotnet commands directly; do not weaken execution policy. To package run scripts/Publish.ps1. Framework-dependent output requires the .NET 10 Windows Desktop Runtime.
 
-Source is authored but not compiled here. No Windows runtime or .NET SDK was available. Package versions and Windows behavior require local verification. UI uses simple code-behind for the first prototype; MVVM is a later refactor. No remote repository has been created.
+If script execution is blocked, run the same `dotnet` commands directly. Do not weaken the execution policy.
 
-## Verification
-Run `./scripts/Verify.ps1` from PowerShell on Windows with the .NET 10 SDK installed. Follow `docs/ACCEPTANCE.md` before publishing. The source has received a static review but has not been compiled in the authoring environment.
+## Publish
+
+`scripts/Publish.ps1` writes a framework-dependent win-x64 build to `artifacts/app`. The published executable needs the .NET 10 Windows Desktop Runtime. Published output is not committed.
+
+## Completed milestones
+
+- Functional baseline on the verified Windows machine.
+- Milestone 2: testable WMI inventory and masked presentation.
+- Milestone 3: MVVM command bindings, service boundaries, and view model tests.
+
+Still deferred: a solution file, multiple disk enumeration, an identity comparison view, and cancellation infrastructure.

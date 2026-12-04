@@ -89,7 +89,7 @@ public class InventoryTests
     }
 
     [Fact]
-    public void RepeatedReadsStayStableAndDoNotChangeSyntheticProfile()
+    public void RepeatedReadsStayStable()
     {
         var calls = 0;
         var inventory = InventoryFor((_, _) =>
@@ -97,14 +97,11 @@ public class InventoryTests
             calls++;
             return new string?[] { "fixture-stable" };
         });
-        var profile = Profiles.Generate("Lab profile");
-        var before = profile;
 
         var first = inventory.Read();
         var second = inventory.Read();
 
         Assert.Equal(first, second);
-        Assert.Equal(before, profile);
         Assert.Equal("fixture-stable", first.DeviceId);
         Assert.Equal(6, calls);
     }

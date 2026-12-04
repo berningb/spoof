@@ -1,2 +1,2 @@
 # Source
-Agent: scaffold the projects described in docs/ARCHITECTURE.md after checking the local SDK.
+Core owns profiles, masking, and the cooperating test client. Inventory owns read-only WMI access. The WPF App binds MainWindow to MainWindowViewModel.
