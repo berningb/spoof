@@ -20,7 +20,7 @@ The application does not match identifiers, apply a profile to a physical device
 
 - Operating system: 64-bit Windows. The development checks used Windows NT 10.0.26300 x64.
 - Architecture: win-x64.
-- An independent clean Windows installation was not available for this candidate. Checks on the development machine do not establish clean-machine compatibility.
+- The guest results for this candidate are in `docs/INDEPENDENT-VALIDATION.md`. Checks on the development machine do not replace that guest run.
 
 ## Prerequisites
 
@@ -151,7 +151,10 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 
 ## Known limitations
 
-- No digital signature and no independent clean-machine run for this candidate.
+- No digital signature. The distribution packages remain unsigned. The guest results are in `docs/INDEPENDENT-VALIDATION.md`.
+- Multi-monitor DPI transitions have not been independently exercised. The guest has one display.
+- Unexpected listener loss is covered by automated tests and was not executed in the published guest.
+- Physical hardware diversity remains untested. The independent run used one virtual machine.
 - No solution-wide installer.
 - WMI order is display order only. `Physical disk N` is not a durable identity.
 - A returned disk row whose fields are blank is one succeeded disk of Unavailable values. A failed disk query has no disk and a different status sentence.

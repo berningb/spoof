@@ -27,5 +27,5 @@ Starting commit: 2ba5921. Do not create a Git tag or a GitHub release until that
 ## Remaining gates before a final 1.0.0
 
 - Digital signing is not done.
-- An independent clean Windows installation has not run either package.
+- The later guest run is recorded in `docs/INDEPENDENT-VALIDATION.md`. The 150% window-fit failure was corrected in a later unpublished package and retested. The checksums in this file are the earlier candidate packages.
 - The candidate is not tagged.
