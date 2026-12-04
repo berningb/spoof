@@ -14,6 +14,8 @@ function Publish-Variant([string]$Name, [bool]$SelfContained) {
   $flag = if ($SelfContained) { 'true' } else { 'false' }
   dotnet publish src/App/App.csproj -c Release -r $rid --self-contained $flag -p:PublishTrimmed=false -o $output
   if ($LASTEXITCODE -ne 0) { throw "Publish failed: $Name" }
+  dotnet publish src/TestClient/TestClient.csproj -c Release -r $rid --self-contained $flag -p:PublishTrimmed=false -o $output
+  if ($LASTEXITCODE -ne 0) { throw "Test client publish failed: $Name" }
   $runtimeLine = if ($SelfContained) {
     'This package includes the .NET runtime required by the win-x64 build.'
   } else {
@@ -22,9 +24,9 @@ function Publish-Variant([string]$Name, [bool]$SelfContained) {
   @(
     "Hardware Identity Lab $version",
     "Windows $rid, $Name.",
-    'The executable is App.exe. It is not digitally signed.',
+    'The window executable is App.exe. The cooperating console executable is HardwareIdentityLab.TestClient.exe. Neither file is digitally signed.',
     $runtimeLine,
-    'Inventory is read-only. Synthetic profiles are used only by the in-process cooperating test client.'
+    'Inventory is read-only. HardwareIdentityLab.TestClient.exe receives synthetic profile fields only after App.exe starts the local current-user endpoint. The endpoint does not serve hardware inventory.'
   ) | Set-Content -Path (Join-Path $output 'PACKAGE.txt') -Encoding utf8
   $zip = Join-Path $releaseRoot "HardwareIdentityLab-$version-$rid-$Name.zip"
   if (Test-Path $zip) { Remove-Item $zip -Force }

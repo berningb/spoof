@@ -12,5 +12,6 @@ Run without elevation. Do not upload or record hardware identifiers. Fixture tes
 8. Run scripts/Publish.ps1. Confirm both zip names, sizes, SHA-256 checksums, product version 1.0.0-rc.1, and an unsigned authenticode status.
 9. Record the dependency vulnerability command. Record whether an independent clean Windows machine was available.
 10. Record failures and limitations in PROGRESS.md. Do not claim unexecuted checks passed.
+11. For the separate test client, start the endpoint only after a synthetic profile is selected, run HardwareIdentityLab.TestClient.exe verify against a profile file you saved, repeat it after an inventory read, and run it again after the window closes. Confirm exit codes 0, then 0, then 2. Compare disk count and identifier presence before and after without recording identifier values.
 
 Stop before installing dependencies, signing binaries, tagging a release, or changing the license.

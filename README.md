@@ -11,9 +11,10 @@ The application can:
 - Read a local inventory of the computer product UUID, the baseboard serial, and every physical disk returned by one WMI query.
 - Show that inventory with device, board, and disk serial values masked.
 - Generate, save, and load a synthetic lab profile that contains one disk id.
-- Pass that profile only to the in-process cooperating test client.
+- Pass that profile to the in-process cooperating test client.
+- Serve that same selected profile to a separate HardwareIdentityLab.TestClient.exe process after the operator starts the local endpoint.
 
-The application does not match identifiers, apply a profile to a physical device, or expose inventory to another process.
+The application does not match identifiers, apply a profile to a physical device, or return hardware inventory to another process.
 
 ## Supported systems
 
@@ -40,7 +41,7 @@ From the repository root in PowerShell:
 dotnet run --project src/App/App.csproj
 ```
 
-`HardwareIdentityLab.sln` contains Core, Inventory, App, Core.Tests, Inventory.Tests, and App.Tests. `scripts/Build.ps1` builds that solution in Release. `scripts/Test.ps1` runs the solution tests. `scripts/Verify.ps1` runs the environment check, the Release build, and the tests.
+`HardwareIdentityLab.sln` contains Core, Inventory, Channel, App, TestClient, Core.Tests, Inventory.Tests, Channel.Tests, TestClient.Tests, and App.Tests. `scripts/Build.ps1` builds that solution in Release. `scripts/Test.ps1` runs the solution tests. `scripts/Verify.ps1` runs the environment check, the Release build, and the tests.
 
 `scripts/Publish.ps1` writes two win-x64 folders under `artifacts/publish` and two zip archives plus `SHA256SUMS.txt` under `artifacts/release`. Published output is not committed. If script execution is blocked, run the same `dotnet` commands directly. Do not weaken the execution policy.
 
@@ -54,6 +55,8 @@ The window starts with no inventory, no synthetic profile, and no test-client re
 - Load profile. Asks for a JSON path. A valid file replaces the selected profile and clears a previous test-client result when the profile differs. Cancel, malformed JSON, an oversized file, and a non-synthetic file leave the selected profile and the test-client result unchanged.
 - Run test client. Describes the selected profile inside this process. It requires a selected profile.
 - Cancel. Enabled only while an inventory read is running. A cancelled refresh keeps the previous masked inventory, marks it stale, and does not change the selected profile.
+- Start test client endpoint. Opens the local pipe for HardwareIdentityLab.TestClient.exe. The pipe stays closed until this command. Requests read the currently selected synthetic profile. With no profile selected, the client receives a controlled error.
+- Stop test client endpoint. Closes the pipe. Closing the window also closes it.
 
 The status line states the outcome. Inventory and profile commands are unavailable while one operation is active, and they become available after success, failure, or cancellation.
 
@@ -61,13 +64,60 @@ The status line states the outcome. Inventory and profile commands are unavailab
 
 A profile is indented JSON with `Label`, `DeviceId`, `BoardId`, `DiskId`, and `Synthetic`. `Synthetic` must be true. Each id is `LAB-` plus 32 hexadecimal digits, and the three ids are distinct. The label contains 1 to 100 characters. Files larger than 65536 bytes are rejected. Unknown JSON properties are ignored and are not shown. Saving writes only the five profile fields. Existing files that follow this shape still load. The profile always has one disk id, regardless of how many physical disks the inventory lists.
 
+## Independent test client
+
+HardwareIdentityLab.TestClient.exe is a separate console process. It does not call a method inside the WPF process. App.exe listens only after Start test client endpoint. The listener is a named pipe, `HardwareIdentityLab.Synthetic`, created with `PipeOptions.CurrentUserOnly`. The client always connects to the local pipe server and has no host argument. There is no socket listener. Run both programs as the same user and at the same elevation. Neither command needs elevation.
+
+The expected profile is a JSON file you supply. The client loads that file itself and compares it with the responses. The server does not read that file.
+
+From the repository, start the window:
+
+```powershell
+dotnet run --project src/App/App.csproj -c Release
+```
+
+Generate or load a synthetic profile, save it if you want a file to compare, then start the endpoint. In a second PowerShell window:
+
+```powershell
+dotnet run --project src/TestClient/TestClient.csproj -c Release -- verify --expected C:\path\to\profile.json --repeat 2
+```
+
+From a published folder, the same check is:
+
+```powershell
+.\App.exe
+.\HardwareIdentityLab.TestClient.exe verify --expected C:\path\to\profile.json --repeat 2
+```
+
+A matching run prints one line per field and exits 0:
+
+```text
+PASS DeviceId request 1
+PASS BoardId request 1
+PASS DiskId request 1
+PASS Profile request 1
+PASS DeviceId request 2
+PASS BoardId request 2
+PASS DiskId request 2
+PASS Profile request 2
+OVERALL PASS
+```
+
+The request activity panel shows the same eight requests. Counts read Received 8, Successful 8, Rejected 0, with endpoint state "Endpoint listening for the current user." Each row has a timestamp, a request id such as verify-1-DeviceId, the field, the synthetic response, status Success, and a duration in milliseconds. For a single field, the response is that synthetic id. For the profile request, the response is the label and the three ids. An illustration of a device response is LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa. That illustration is the shape of a lab id, not a value read from this computer. The live row shows the id from the profile you generated or loaded.
+
+Exit code 1 means a comparison failed and the output contains FAIL and OVERALL FAIL. Exit code 2 means the endpoint was not started, the profile was missing or invalid, or the request was rejected. Those cases print an ERROR line. `ERROR No synthetic profile is selected.` is the controlled result when the endpoint is listening and no valid synthetic profile is selected. `ERROR Could not connect to the test client endpoint.` is the result after Stop or after the window closes.
+
+Repeat the verify command after Read inventory. The same expected file should still pass. A failed load leaves the previous responses in place. Generate or load a different valid profile and the next verify against the old file fails until you point `--expected` at the new profile.
+
+Ordinary Windows hardware queries stay read-only. Compare disk count, and compare whether the product UUID and baseboard serial are present, before and after the inventory read. Do not record the identifier values.
+
 ## Privacy
 
 Inventory queries are read-only. The inventory service holds raw identifier values only while it builds a snapshot. Masking runs before the view model stores inventory text. The view model keeps the masked inventory, the selected synthetic profile, the test-client text, and the status. It does not keep the raw snapshot.
 
 Real device, board, and disk serial values are presented as Hidden. Blank and missing values stay Unavailable. A LAB prefix is masked when `Synthetic` is false. Model, capacity, and interface type are shown because they are not used as the masked identifiers. Disk capacity is a gibibyte value with two decimal places when the WMI size is a byte count.
 
-Unexpected inventory and profile failures use fixed sentences. Known profile failures keep the messages `Malformed profile JSON`, `Invalid lab profile`, and `Profile exceeds size limit`. Exception text is not copied into the status line. The application does not write a diagnostic log.
+Unexpected inventory and profile failures use fixed sentences. Known profile failures keep the messages `Malformed profile JSON`, `Invalid lab profile`, and `Profile exceeds size limit`. Exception text is not copied into the status line. The application does not write a diagnostic log. Request activity stays in memory, keeps the newest 50 rows, and is not written to disk. The pipe response contains only the request id, field, status, synthetic value or profile, and a fixed error sentence. It does not contain inventory fields.
 
 These guarantees do not hide model, capacity, or interface text. They also do not stop a WMI query that has already started.
 
@@ -79,14 +129,14 @@ Cancellation is cooperative. The token is checked before a read is scheduled, be
 
 ## Distribution
 
-Both packages target win-x64 and contain `App.exe` plus `PACKAGE.txt`. Neither executable is digitally signed.
+Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestClient.exe`, and `PACKAGE.txt`. None of these executables are digitally signed.
 
 | Package | Prerequisite | Tradeoff |
 | --- | --- | --- |
 | framework-dependent | .NET 10 Windows Desktop Runtime for win-x64 | Smaller download. The target machine must already have the runtime. |
 | self-contained | 64-bit Windows | Larger download. The runtime travels with the application. It is not trimmed. |
 
-`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip. Sizes for this candidate are recorded in `PROGRESS.md`.
+`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip from the latest local publish. The 1.0.0-rc.1 checksums remain in the Milestone 7 section of `PROGRESS.md`. A later local publish that includes the test client is recorded under Milestone 8 and is not a tagged release.
 
 ## Troubleshooting
 
@@ -95,7 +145,9 @@ Both packages target win-x64 and contain `App.exe` plus `PACKAGE.txt`. Neither e
 - Save or Run test client says to generate or load a profile first: select a synthetic profile before those commands.
 - Load reports malformed JSON, an invalid lab profile, or a size limit: the previous profile remains selected.
 - Inventory says disk enumeration is unavailable: the disk query failed. No disk row is invented. Device and board values can still be shown.
-- The window is shorter than its contents: the inventory list scrolls. The minimum window size is 760 by 520.
+- The window is shorter than its contents: the inventory list and the request list scroll. The minimum window size is 760 by 520.
+- The test client cannot connect: start the endpoint, then run both programs as the same user without elevation. A second app instance cannot listen while the first endpoint is started.
+- The test client reports that no synthetic profile is selected: generate or load a profile before the request.
 
 ## Known limitations
 
@@ -107,7 +159,10 @@ Both packages target win-x64 and contain `App.exe` plus `PACKAGE.txt`. Neither e
 - The test-client sentence stays until a different profile is generated or loaded, or until the client is run again.
 - Model, capacity, and interface text are visible.
 - Live cancellation can lose the race when a WMI query finishes before Cancel is invoked.
+- The test client endpoint is opt-in, limited to the current user and elevation, and allows 8 pipe instances. It is not a system-wide hook and it does not answer arbitrary programs that do not speak this request format.
+- Request activity is memory only and drops rows after 50.
+- Milestone 8 is uncommitted. It is not a new package version, tag, or GitHub release.
 
 ## Milestones
 
-The candidate includes the functional baseline and Milestones 2 through 7. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.
+The committed candidate includes the functional baseline and Milestones 2 through 7. Milestone 7 is commit 92d1bc6. Milestone 8 is uncommitted local work. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.

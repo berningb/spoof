@@ -3,7 +3,7 @@ using System.Windows.Input;
 
 namespace HardwareIdentityLab;
 
-public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
+public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable, ISyntheticProfileSource
 {
     private enum OperationKind
     {
@@ -31,6 +31,9 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private readonly RelayCommand loadProfileCommand;
     private readonly RelayCommand runTestClientCommand;
     private readonly RelayCommand cancelOperationCommand;
+    private readonly RelayCommand startEndpointCommand;
+    private readonly RelayCommand stopEndpointCommand;
+    private readonly string endpointPipeName;
     private string status = "Ready";
     private bool hasInventory;
     private bool inventoryStale;
@@ -47,6 +50,11 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
     private string profileValidation = "";
     private bool hasTestClientResult;
     private string testClientResult = "";
+    private SyntheticProfileEndpoint? endpoint;
+    private int requestsReceived;
+    private int requestsSucceeded;
+    private int requestsRejected;
+    private IReadOnlyList<SyntheticRequestRecord> requestActivity = [];
     private int busy;
     private int disposedFlag;
     private int operationId;
@@ -62,19 +70,23 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         IProfileGenerator profiles,
         IProfileStore store,
         IFileDialogService dialogs,
-        ICooperatingTestClient testClient)
+        ICooperatingTestClient testClient,
+        string? endpointPipeName = null)
     {
         this.inventory = inventory ?? throw new ArgumentNullException(nameof(inventory));
         this.profiles = profiles ?? throw new ArgumentNullException(nameof(profiles));
         this.store = store ?? throw new ArgumentNullException(nameof(store));
         this.dialogs = dialogs ?? throw new ArgumentNullException(nameof(dialogs));
         this.testClient = testClient ?? throw new ArgumentNullException(nameof(testClient));
+        this.endpointPipeName = string.IsNullOrWhiteSpace(endpointPipeName) ? SyntheticProfileEndpoint.PipeName : endpointPipeName;
         readInventoryCommand = new AsyncRelayCommand(BeginInventoryRead, Available);
         generateProfileCommand = new RelayCommand(GenerateProfile, Available);
         saveProfileCommand = new RelayCommand(SaveProfile, Available);
         loadProfileCommand = new RelayCommand(LoadProfile, Available);
         runTestClientCommand = new RelayCommand(RunTestClient, Available);
         cancelOperationCommand = new RelayCommand(CancelOperation, CanCancel);
+        startEndpointCommand = new RelayCommand(StartEndpoint, CanStartEndpoint);
+        stopEndpointCommand = new RelayCommand(StopEndpoint, CanStopEndpoint);
     }
 
     public event PropertyChangedEventHandler? PropertyChanged;
@@ -129,14 +141,65 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
 
     public ICommand CancelOperationCommand => cancelOperationCommand;
 
+    public ICommand StartEndpointCommand => startEndpointCommand;
+
+    public ICommand StopEndpointCommand => stopEndpointCommand;
+
+    public bool EndpointListening
+    {
+        get { lock (gate) return endpoint is not null; }
+    }
+
+    public string EndpointState
+    {
+        get { lock (gate) return endpoint is null ? "Endpoint stopped." : "Endpoint listening for the current user."; }
+    }
+
+    public int RequestsReceived
+    {
+        get { lock (gate) return requestsReceived; }
+    }
+
+    public int RequestsSucceeded
+    {
+        get { lock (gate) return requestsSucceeded; }
+    }
+
+    public int RequestsRejected
+    {
+        get { lock (gate) return requestsRejected; }
+    }
+
+    public bool HasRequestActivity => RequestsReceived != 0;
+
+    public IReadOnlyList<SyntheticRequestRecord> RequestActivity
+    {
+        get { lock (gate) return requestActivity; }
+    }
+
+    Identity? ISyntheticProfileSource.CurrentProfile
+    {
+        get
+        {
+            lock (gate)
+            {
+                var profile = selectedProfile;
+                return Profiles.Valid(profile) ? profile : null;
+            }
+        }
+    }
+
     public void Dispose()
     {
+        SyntheticProfileEndpoint? current;
         CancellationTokenSource? source;
         lock (gate)
         {
             if (disposedFlag != 0) return;
             disposedFlag = 1;
             source = operationCts;
+            current = endpoint;
+            endpoint = null;
         }
 
         try
@@ -146,6 +209,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         catch (ObjectDisposedException)
         {
         }
+
+        current?.Dispose();
     }
 
     private bool Available()
@@ -202,6 +267,8 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         loadProfileCommand.RaiseCanExecuteChanged();
         runTestClientCommand.RaiseCanExecuteChanged();
         cancelOperationCommand.RaiseCanExecuteChanged();
+        startEndpointCommand.RaiseCanExecuteChanged();
+        stopEndpointCommand.RaiseCanExecuteChanged();
     }
 
     private Task BeginInventoryRead()
@@ -441,6 +508,94 @@ public sealed class MainWindowViewModel : INotifyPropertyChanged, IDisposable
         {
             Exit();
         }
+    }
+
+    private bool CanStartEndpoint()
+    {
+        lock (gate) return disposedFlag == 0 && endpoint is null;
+    }
+
+    private bool CanStopEndpoint()
+    {
+        lock (gate) return disposedFlag == 0 && endpoint is not null;
+    }
+
+    private void StartEndpoint()
+    {
+        lock (gate)
+        {
+            if (disposedFlag != 0 || endpoint is not null) return;
+        }
+
+        SyntheticProfileEndpoint created;
+        try
+        {
+            created = SyntheticProfileEndpoint.Start(this, OnRequest, endpointPipeName);
+        }
+        catch (Exception)
+        {
+            SetStatus("Test client endpoint could not be started.");
+            return;
+        }
+
+        lock (gate)
+        {
+            if (disposedFlag != 0 || endpoint is not null)
+            {
+                created.Dispose();
+                return;
+            }
+
+            endpoint = created;
+        }
+
+        Notify(nameof(EndpointListening), nameof(EndpointState));
+        SetStatus("Test client endpoint is listening.");
+        startEndpointCommand.RaiseCanExecuteChanged();
+        stopEndpointCommand.RaiseCanExecuteChanged();
+    }
+
+    private void StopEndpoint()
+    {
+        SyntheticProfileEndpoint? current;
+        lock (gate)
+        {
+            if (disposedFlag != 0 || endpoint is null) return;
+            current = endpoint;
+            endpoint = null;
+        }
+
+        current.Dispose();
+        Notify(nameof(EndpointListening), nameof(EndpointState));
+        SetStatus("Test client endpoint stopped.");
+        startEndpointCommand.RaiseCanExecuteChanged();
+        stopEndpointCommand.RaiseCanExecuteChanged();
+    }
+
+    private void OnRequest(SyntheticRequestRecord record)
+    {
+        lock (gate)
+        {
+            if (disposedFlag != 0) return;
+            requestsReceived++;
+            if (record.Status == SyntheticStatus.Success) requestsSucceeded++;
+            else requestsRejected++;
+            var next = new List<SyntheticRequestRecord>(Math.Min(50, requestActivity.Count + 1)) { record };
+            foreach (var existing in requestActivity)
+            {
+                if (next.Count == 50) break;
+                next.Add(existing);
+            }
+
+            requestActivity = next;
+        }
+
+        Notify(
+            nameof(RequestsReceived),
+            nameof(RequestsSucceeded),
+            nameof(RequestsRejected),
+            nameof(HasRequestActivity),
+            nameof(RequestActivity));
     }
 
     private void ApplyInventory(PresentedInventory presented)

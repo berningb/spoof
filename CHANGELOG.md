@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+Milestone 8 is local work on top of commit 92d1bc6. It is not a tagged release and it does not change the 1.0.0-rc.1 version.
+
+- Added HardwareIdentityLab.TestClient.exe, a separate console process, and an opt-in current-user named pipe that serves only the selected synthetic profile.
+- Added the request activity panel and tests for validation, profile changes, shutdown, and a separate-process verification run.
+
 ## 1.0.0-rc.1
 
 Release candidate prepared from commit 2ba5921 on 2026-12-04. This candidate packages the existing application. It does not add inventory, profile, or test-client behavior.

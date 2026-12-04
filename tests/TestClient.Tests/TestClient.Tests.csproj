@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+  </PropertyGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../src/Channel/Channel.csproj" />
+    <ProjectReference Include="../../src/TestClient/TestClient.csproj" />
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.14.1" />
+    <PackageReference Include="xunit" Version="2.9.3" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="3.1.1" />
+  </ItemGroup>
+  <Target Name="CopyTestClientExecutable" AfterTargets="Build">
+    <ItemGroup>
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/HardwareIdentityLab.TestClient.exe" />
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/HardwareIdentityLab.TestClient.dll" />
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/HardwareIdentityLab.TestClient.runtimeconfig.json" />
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/HardwareIdentityLab.TestClient.deps.json" />
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/Channel.dll" />
+      <_ClientFile Include="../../src/TestClient/bin/$(Configuration)/net10.0-windows/Core.dll" />
+    </ItemGroup>
+    <Copy SourceFiles="@(_ClientFile)" DestinationFolder="$(TargetDir)" SkipUnchangedFiles="true" />
+  </Target>
+</Project>

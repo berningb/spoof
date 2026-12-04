@@ -1,4 +1,4 @@
-<Window x:Class="HardwareIdentityLab.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hardware Identity Lab" Height="860" Width="980" MinWidth="760" MinHeight="520" Background="{StaticResource AppBackground}" Foreground="{StaticResource PrimaryText}" FontFamily="Segoe UI" FontSize="14">
+  <Window x:Class="HardwareIdentityLab.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="Hardware Identity Lab" Height="960" Width="980" MinWidth="760" MinHeight="520" Background="{StaticResource AppBackground}" Foreground="{StaticResource PrimaryText}" FontFamily="Segoe UI" FontSize="14">
   <Window.Resources>
     <DataTemplate x:Key="DiskTemplate">
       <StackPanel Margin="0,8,0,0">
@@ -25,6 +25,8 @@
         <Button Command="{Binding LoadProfileCommand}">Load profile</Button>
         <Button Command="{Binding RunTestClientCommand}">Run test client</Button>
         <Button Command="{Binding CancelOperationCommand}">Cancel</Button>
+        <Button Command="{Binding StartEndpointCommand}">Start test client endpoint</Button>
+        <Button Command="{Binding StopEndpointCommand}">Stop test client endpoint</Button>
       </WrapPanel>
     </StackPanel>
     <Border DockPanel.Dock="Bottom" Margin="0,16,0,0" Padding="12,10" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
@@ -41,12 +43,17 @@
       </StackPanel>
     </Border>
     <Grid>
+      <Grid.RowDefinitions>
+        <RowDefinition Height="*" MinHeight="80"/>
+        <RowDefinition Height="12"/>
+        <RowDefinition Height="180" MinHeight="72"/>
+      </Grid.RowDefinitions>
       <Grid.ColumnDefinitions>
         <ColumnDefinition Width="*"/>
         <ColumnDefinition Width="12"/>
         <ColumnDefinition Width="*"/>
       </Grid.ColumnDefinitions>
-      <Border Grid.Column="0" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+      <Border Grid.Row="0" Grid.Column="0" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
         <DockPanel>
           <StackPanel DockPanel.Dock="Top">
             <TextBlock Style="{StaticResource CardTitle}" Text="Hardware inventory"/>
@@ -69,7 +76,7 @@
           </Grid>
         </DockPanel>
       </Border>
-      <Border Grid.Column="2" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+      <Border Grid.Row="0" Grid.Column="2" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
         <StackPanel>
           <TextBlock Style="{StaticResource CardTitle}" Text="Synthetic profile"/>
           <TextBlock Style="{StaticResource CardSubtitle}" Text="Isolated lab fixture"/>
@@ -82,9 +89,45 @@
             <TextBlock Style="{StaticResource FieldLabel}" Text="Disk identifier"/>
             <TextBlock Style="{StaticResource FieldValue}" AutomationProperties.AutomationId="ProfileDisk" Text="{Binding ProfileDiskId, Mode=OneWay}"/>
             <TextBlock Margin="0,16,0,0" Foreground="{StaticResource Accent}" AutomationProperties.AutomationId="ProfileValidation" Text="{Binding ProfileValidation, Mode=OneWay}"/>
-            <TextBlock Style="{StaticResource EmptyState}" Text="Available only to the cooperating test client."/>
+            <TextBlock Style="{StaticResource EmptyState}" Text="Available only while the test client endpoint is started."/>
           </StackPanel>
         </StackPanel>
+      </Border>
+      <Border Grid.Row="2" Grid.ColumnSpan="3" Padding="16" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
+        <DockPanel>
+          <StackPanel DockPanel.Dock="Top">
+            <TextBlock Style="{StaticResource CardTitle}" Text="Request activity"/>
+            <TextBlock Style="{StaticResource CardSubtitle}" Text="Opt-in synthetic responses for the separate test executable"/>
+            <TextBlock AutomationProperties.AutomationId="EndpointState" Text="{Binding EndpointState, Mode=OneWay}"/>
+            <StackPanel Orientation="Horizontal" Margin="0,8,0,0">
+              <TextBlock Foreground="{StaticResource MutedText}" Text="Received"/>
+              <TextBlock Margin="6,0,16,0" AutomationProperties.AutomationId="RequestsReceived" Text="{Binding RequestsReceived, Mode=OneWay}"/>
+              <TextBlock Foreground="{StaticResource MutedText}" Text="Successful"/>
+              <TextBlock Margin="6,0,16,0" AutomationProperties.AutomationId="RequestsSucceeded" Text="{Binding RequestsSucceeded, Mode=OneWay}"/>
+              <TextBlock Foreground="{StaticResource MutedText}" Text="Rejected"/>
+              <TextBlock Margin="6,0,0,0" AutomationProperties.AutomationId="RequestsRejected" Text="{Binding RequestsRejected, Mode=OneWay}"/>
+            </StackPanel>
+          </StackPanel>
+          <Grid>
+            <TextBlock Style="{StaticResource EmptyState}" Text="No requests have been received." Visibility="{Binding HasRequestActivity, Converter={StaticResource ShowWhenFalse}}"/>
+            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding HasRequestActivity, Converter={StaticResource ShowWhenTrue}}">
+              <ItemsControl ItemsSource="{Binding RequestActivity}" KeyboardNavigation.TabNavigation="Continue">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate>
+                    <StackPanel Margin="0,8,0,0">
+                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Timestamp, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding RequestId, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Field, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" TextWrapping="Wrap" Text="{Binding Response, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Status, Mode=OneWay}"/>
+                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Duration, Mode=OneWay}"/>
+                    </StackPanel>
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </ScrollViewer>
+          </Grid>
+        </DockPanel>
       </Border>
     </Grid>
   </DockPanel>

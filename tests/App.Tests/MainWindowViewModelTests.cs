@@ -830,6 +830,180 @@ public class MainWindowViewModelTests
         Assert.Equal(0, model.LiveCancellationSources);
     }
 
+    [Fact]
+    public async Task EndpointRecordsSyntheticRequestsAndStartsStopped()
+    {
+        var profile = Profiles.Generate("Panel");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        Assert.False(model.EndpointListening);
+        Assert.Equal("Endpoint stopped.", model.EndpointState);
+        Assert.True(model.StartEndpointCommand.CanExecute(null));
+        Assert.False(model.StopEndpointCommand.CanExecute(null));
+        Assert.False(model.HasRequestActivity);
+
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+        Assert.Equal("Test client endpoint is listening.", model.Status);
+        Assert.True(model.EndpointListening);
+        Assert.False(model.StartEndpointCommand.CanExecute(null));
+        Assert.True(model.StopEndpointCommand.CanExecute(null));
+
+        var response = await Ask(pipe, SyntheticFields.DeviceId, "panel-1");
+        Assert.Equal(SyntheticStatus.Success, response.Status);
+        Assert.Equal(profile.DeviceId, response.Value);
+        Assert.Null(response.Profile);
+        Assert.Equal(1, model.RequestsReceived);
+        Assert.Equal(1, model.RequestsSucceeded);
+        Assert.Equal(0, model.RequestsRejected);
+        var row = Assert.Single(model.RequestActivity);
+        Assert.Equal("panel-1", row.RequestId);
+        Assert.Equal(SyntheticFields.DeviceId, row.Field);
+        Assert.Equal(profile.DeviceId, row.Response);
+        Assert.Equal(SyntheticStatus.Success, row.Status);
+        Assert.EndsWith(" ms", row.Duration, StringComparison.Ordinal);
+        Assert.Matches(@"^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}\.\d{3}$", row.Timestamp);
+
+        model.StopEndpointCommand.Execute(null);
+        Assert.Equal("Test client endpoint stopped.", model.Status);
+        Assert.False(model.EndpointListening);
+        await Assert.ThrowsAsync<SyntheticPipeException>(() => Ask(pipe, SyntheticFields.DeviceId, "panel-2"));
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task GeneratingADifferentProfileChangesLaterSyntheticResponses()
+    {
+        var first = Profiles.Generate("First");
+        var second = Profiles.Generate("Second");
+        var generator = new RecordingGenerator { Profile = first };
+        var pipe = UniquePipe();
+        var model = Create(profiles: generator, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+
+        var before = await Ask(pipe, SyntheticFields.DeviceId, "gen-1");
+        generator.Profile = second;
+        model.GenerateProfileCommand.Execute(null);
+        var after = await Ask(pipe, SyntheticFields.DeviceId, "gen-2");
+
+        Assert.Equal(first.DeviceId, before.Value);
+        Assert.Equal(second.DeviceId, after.Value);
+        Assert.NotEqual(before.Value, after.Value);
+        Assert.Equal(2, model.RequestsSucceeded);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task LoadingASavedProfileRestoresItsSyntheticResponses()
+    {
+        var saved = Profiles.Generate("Saved");
+        var other = Profiles.Generate("Other");
+        var store = new RecordingStore { LoadResult = other };
+        var dialogs = new FakeDialogs();
+        dialogs.OpenResults.Enqueue("other.json");
+        dialogs.OpenResults.Enqueue("saved.json");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = saved }, store: store, dialogs: dialogs, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+
+        var original = await Ask(pipe, SyntheticFields.DiskId, "load-1");
+        model.LoadProfileCommand.Execute(null);
+        var changed = await Ask(pipe, SyntheticFields.DiskId, "load-2");
+        store.LoadResult = saved;
+        model.LoadProfileCommand.Execute(null);
+        var restored = await Ask(pipe, SyntheticFields.DiskId, "load-3");
+
+        Assert.Equal(saved.DiskId, original.Value);
+        Assert.Equal(other.DiskId, changed.Value);
+        Assert.Equal(saved.DiskId, restored.Value);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task InventoryReadDoesNotChangeOrDiscloseSyntheticResponses()
+    {
+        var inventory = new ScriptedInventory(new HardwareSnapshot("Local inventory", "fixture-device-raw", "fixture-board-raw",
+            [new PhysicalDisk("Model", "1073741824", "SCSI", "fixture-serial-raw")], DiskEnumerationResult.Succeeded));
+        var profile = Profiles.Generate("Held");
+        var pipe = UniquePipe();
+        var model = Create(inventory, new RecordingGenerator { Profile = profile }, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+
+        var before = await Ask(pipe, SyntheticFields.Profile, "inv-1");
+        model.ReadInventoryCommand.Execute(null);
+        await Wait(model.Operation);
+        var after = await Ask(pipe, SyntheticFields.DeviceId, "inv-2");
+        var wire = SyntheticMessages.Serialize(before) + SyntheticMessages.Serialize(after);
+
+        Assert.Equal(profile, before.Profile);
+        Assert.Equal(profile.DeviceId, after.Value);
+        Assert.Equal("Read-only inventory; selected lab profile unchanged.", model.Status);
+        Assert.DoesNotContain("fixture-serial-raw", wire, StringComparison.Ordinal);
+        Assert.DoesNotContain("fixture-device-raw", wire, StringComparison.Ordinal);
+        Assert.DoesNotContain("fixture-board-raw", wire, StringComparison.Ordinal);
+        Assert.All(model.RequestActivity, row => Assert.DoesNotContain("fixture-serial-raw", row.Response, StringComparison.Ordinal));
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task FailedProfileLoadPreservesSyntheticResponses()
+    {
+        var profile = Profiles.Generate("Kept");
+        var store = new RecordingStore { LoadError = new InvalidDataException("Malformed profile JSON") };
+        var dialogs = new FakeDialogs();
+        dialogs.OpenResults.Enqueue("bad.json");
+        var pipe = UniquePipe();
+        var model = Create(profiles: new RecordingGenerator { Profile = profile }, store: store, dialogs: dialogs, pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+
+        var before = await Ask(pipe, SyntheticFields.BoardId, "fail-1");
+        model.LoadProfileCommand.Execute(null);
+        var after = await Ask(pipe, SyntheticFields.BoardId, "fail-2");
+
+        Assert.Equal("Malformed profile JSON", model.Status);
+        Assert.Equal(profile.BoardId, before.Value);
+        Assert.Equal(profile.BoardId, after.Value);
+        Assert.Same(profile, model.SelectedProfile);
+        model.Dispose();
+    }
+
+    [Fact]
+    public async Task ClosingTheEndpointRejectsARestartThatHasNoProfile()
+    {
+        var pipe = UniquePipe();
+        var model = Create(pipeName: pipe);
+        model.GenerateProfileCommand.Execute(null);
+        model.StartEndpointCommand.Execute(null);
+        var selected = await Ask(pipe, SyntheticFields.DeviceId, "close-1");
+        Assert.Equal(SyntheticStatus.Success, selected.Status);
+
+        model.Dispose();
+        var closed = await Assert.ThrowsAsync<SyntheticPipeException>(() => Ask(pipe, SyntheticFields.DeviceId, "close-2"));
+        Assert.True(closed.Failure is SyntheticPipeFailure.Connect or SyntheticPipeFailure.Closed);
+
+        var restarted = Create(pipeName: pipe);
+        restarted.StartEndpointCommand.Execute(null);
+        Assert.Equal("Test client endpoint is listening.", restarted.Status);
+        var missing = await Ask(pipe, SyntheticFields.Profile, "restart-1");
+        Assert.Equal(SyntheticStatus.NoProfile, missing.Status);
+        Assert.Equal("No synthetic profile is selected.", missing.Error);
+        Assert.Null(missing.Value);
+        Assert.Null(missing.Profile);
+        Assert.Equal(1, restarted.RequestsReceived);
+        Assert.Equal(0, restarted.RequestsSucceeded);
+        Assert.Equal(1, restarted.RequestsRejected);
+        restarted.Dispose();
+    }
+
+    private static string UniquePipe() => "hil" + Guid.NewGuid().ToString("N");
+
+    private static Task<SyntheticResponse> Ask(string pipe, string field, string requestId) =>
+        SyntheticPipeClient.RequestAsync(pipe, requestId, field, TimeSpan.FromSeconds(5));
+
     private static async Task Complete(GateInventory inventory, MainWindowViewModel model)
     {
         inventory.Arm();
@@ -845,12 +1019,14 @@ public class MainWindowViewModelTests
         IProfileGenerator? profiles = null,
         IProfileStore? store = null,
         IFileDialogService? dialogs = null,
-        ICooperatingTestClient? client = null) => new(
+        ICooperatingTestClient? client = null,
+        string? pipeName = null) => new(
         inventory ?? new ScriptedInventory(SampleInventory()),
         profiles ?? new RecordingGenerator { Profile = new Identity("Lab profile", "LAB-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "LAB-bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "LAB-cccccccccccccccccccccccccccccccc", true) },
         store ?? new RecordingStore(),
         dialogs ?? new FakeDialogs(),
-        client ?? new RecordingClient());
+        client ?? new RecordingClient(),
+        pipeName);
 
     private static string TempPath() => Path.Combine(Path.GetTempPath(), "hil-vm-" + Guid.NewGuid().ToString("N") + ".json");
 
