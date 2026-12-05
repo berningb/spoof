@@ -2,7 +2,7 @@
 
 Windows desktop application for read-only hardware inventory and explicitly cooperating synthetic test profiles. It does not change hardware, registry, or operating system identifiers, and it does not modify other processes.
 
-The release candidate is 1.0.0-rc.1. The executables are not digitally signed. The repository is https://github.com/berningb/spoof.git.
+The proposed release candidate is 1.0.0-rc.2. The executables are not digitally signed, and Windows SmartScreen does not treat them as signed or as a known publisher. The 1.0.0-rc.1 records remain in `docs/RELEASE-CANDIDATE.md`. The repository is https://github.com/berningb/spoof.git. Concise end-user instructions are in `docs/USER-GUIDE.md`.
 
 ## Scope
 
@@ -136,7 +136,7 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 | framework-dependent | .NET 10 Windows Desktop Runtime for win-x64 | Smaller download. The target machine must already have the runtime. |
 | self-contained | 64-bit Windows | Larger download. The runtime travels with the application. It is not trimmed. |
 
-`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip from the latest local publish. The 1.0.0-rc.1 checksums remain in the Milestone 7 section of `PROGRESS.md`. Later local publishes are recorded in `PROGRESS.md` and are not a tagged release.
+`artifacts/release/SHA256SUMS.txt` lists the SHA-256 checksum of each zip from the latest local publish. The historical 1.0.0-rc.1 checksums remain in `docs/RELEASE-CANDIDATE.md` and in the Milestone 7 section of `PROGRESS.md`. The proposed 1.0.0-rc.2 checksums are recorded in `docs/RELEASE-CANDIDATE-1.0.0-rc.2.md` after publish. Later local publishes are not a tagged release.
 
 ## Troubleshooting
 
@@ -169,4 +169,4 @@ Both packages target win-x64 and contain `App.exe`, `HardwareIdentityLab.TestCli
 
 ## Milestones
 
-The committed candidate includes the functional baseline and Milestones 2 through 9.1. Milestone 7 is commit 92d1bc6. Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is commit 80f49a5. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1.
+The committed candidate includes the functional baseline and Milestones 2 through 10.2. Milestone 7 is commit 92d1bc6. Milestone 8 is commit 0bae246. Milestone 9 is commit f7c8186. Milestone 9.1 is commit 80f49a5. Milestone 10.2 is commit d197effd8a9afe065192812c9991bd9631dd957a. `CHANGELOG.md` records the release history. `docs/RELEASE-CANDIDATE.md` is the checklist for 1.0.0-rc.1. `docs/RELEASE-CANDIDATE-1.0.0-rc.2.md` is the proposed 1.0.0-rc.2 checklist. It awaits independent review and distribution decisions.

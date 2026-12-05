@@ -50,7 +50,7 @@ The in-process Run test client command is unchanged. It still describes the sele
 
 ## Release layout
 
-`HardwareIdentityLab.sln` builds Core, Inventory, Channel, App, TestClient, and the test projects. App references Core, Inventory, and Channel. Inventory references Core and System.Management 10.0.0. Channel references Core only. The test projects reference xUnit 2.9.3, the Visual Studio test runner 3.1.1, and the test SDK 17.14.1. `Directory.Build.props` sets version 1.0.0-rc.1.
+`HardwareIdentityLab.sln` builds Core, Inventory, Channel, App, TestClient, and the test projects. App references Core, Inventory, and Channel. Inventory references Core and System.Management 10.0.0. Channel references Core only. The test projects reference xUnit 2.9.3, the Visual Studio test runner 3.1.1, and the test SDK 17.14.1. `Directory.Build.props` sets version 1.0.0-rc.2. The historical 1.0.0-rc.1 metadata remains in `docs/RELEASE-CANDIDATE.md`.
 
 `scripts/Publish.ps1` produces a framework-dependent win-x64 folder and an untrimmed self-contained win-x64 folder. Each folder contains `App.exe` and `HardwareIdentityLab.TestClient.exe`. Each folder is zipped. The executables are not signed. Published files stay under `artifacts` and are not committed.
 

@@ -1,6 +1,6 @@
 # Independent environment validation
 
-This procedure checks the published 1.0.0-rc.1 packages on a Windows installation that is not the development machine. A fresh directory on the development machine is not a substitute. Do not record hardware identifier values. Do not create a Git tag, a GitHub release, or a signing certificate. The endpoint stays opt-in and answers only a cooperating synthetic client.
+This procedure checks the published 1.0.0-rc.1 packages on a Windows installation that is not the development machine. The proposed 1.0.0-rc.2 packages are recorded separately in `docs/RELEASE-CANDIDATE-1.0.0-rc.2.md`. The checksums in this file stay the 1.0.0-rc.1 guest record. A fresh directory on the development machine is not a substitute. Do not record hardware identifier values. Do not create a Git tag, a GitHub release, or a signing certificate. The endpoint stays opt-in and answers only a cooperating synthetic client.
 
 Starting commit: 988000a7cebe25e5e7ca733fa4342c04a6155de6.
 
