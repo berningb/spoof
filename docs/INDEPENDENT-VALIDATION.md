@@ -6,7 +6,9 @@ Starting commit: 988000a7cebe25e5e7ca733fa4342c04a6155de6.
 
 ## Packages
 
-The guest retest used packages republished after the stop-button fix and the window-fit correction. Product version is still 1.0.0-rc.1. Authenticode status is NotSigned. The guest recomputed the SHA-256 values below. Those values are the independently validated packages. They are not the historical candidate checksums in `docs/RELEASE-CANDIDATE.md`, which remain framework-dependent zip 243554 bytes, SHA-256 8123a496eeca3e54002754a8792d9bd7f6f57e76d14681529af625c2867be9a1, and self-contained zip 63293235 bytes, SHA-256 f6af461136acf01ff47c379af61bf715e96bf935dd9a805dce0d1a8b117d1eab.
+Product version is still 1.0.0-rc.1. Authenticode status is NotSigned. The historical candidate checksums in `docs/RELEASE-CANDIDATE.md` stay framework-dependent zip 243554 bytes, SHA-256 8123a496eeca3e54002754a8792d9bd7f6f57e76d14681529af625c2867be9a1, and self-contained zip 63293235 bytes, SHA-256 f6af461136acf01ff47c379af61bf715e96bf935dd9a805dce0d1a8b117d1eab.
+
+The table below is the Milestone 10.1 retest. Those packages include the stop-button fix and the window-fit correction. They do not include the later inventory-row change or the activity-header correction. The guest recomputed these SHA-256 values.
 
 | Package | Zip bytes | Folder bytes | SHA-256 |
 | --- | ---: | ---: | --- |
@@ -43,7 +45,24 @@ The design size, the font sizes, and DPI awareness were left as they were. `Wind
 
 The guest retest moved the request-activity scroll percent and left the inventory scroll percent at 0. That inventory pattern also had an empty bounding rectangle. Measuring the same tree at the content size of a 672 device-independent-pixel window showed why. The inventory row stayed at its 80 minimum, the card header used that height, and the scroll viewport was 0 while the disk extent was about 361. The disk serial was outside the viewport, and scrolling did not bring it into view. The content did not fit. The viewport was not usable.
 
-The inventory row is now a star row with a minimum of 140. The activity row stays 180 when the window is tall enough and can shrink to 88 when it is not. The cards clip to their bounds, and the profile body is in a scroll viewer. `AShortWindowKeepsPopulatedInventoryInsideTheScrollViewer` measures a populated disk at that short size. The viewport is non-zero, and scrolling to the end brings the disk serial inside it. At the design content height the activity row is still 180. This row change was not in the guest packages listed above. The guest retest remains the evidence for the outer window bounds.
+The inventory row is now a star row with a minimum of 140. The activity row stays 180 when the window is tall enough and can shrink to 88 when it is not. The cards clip to their bounds, and the profile body is in a scroll viewer. `AShortWindowKeepsPopulatedInventoryInsideTheScrollViewer` measures a populated disk at that short size. The viewport is non-zero, and scrolling to the end brings the disk serial inside it. At the design content height the activity row is still 180. This row change was not in the Milestone 10.1 packages listed above.
+
+## Activity viewport
+
+Forcing the activity row to its 88 device-independent-pixel minimum left the scroll viewer at height 0. The fixed header measured 122.4 device-independent pixels, which is more than the 56 device-independent pixels inside the card after its padding. At the design row of 180 the same header left a viewport of about 23.6, and scrolling to the end did not bring a request id into that strip.
+
+The request activity title, explanation, endpoint state, counters, empty state, and request rows are now one scroll viewer. The row minimum stays 88, and the design height stays 180. `ConstrainedPanesKeepInventoryProfileAndActivityReachable` fills three synthetic disks, the stale-inventory message, the synthetic profile, a multi-line cooperating test client result, and four request rows. At content heights 600, 633, and 900, and again with the activity row forced to 88, each of the three scroll viewports stays usable. The last disk serial, the profile validation line, and a request id can be scrolled into view, and the test client result stays inside the arranged content.
+
+`AMonitorAboveThePrimaryKeepsItsNegativeTop` converts a monitor above the primary with horizontal DPI 96 and vertical DPI 120. That is arithmetic in `WindowWorkAreaFit`. It is not a Windows multi-monitor session. The guest has one display.
+
+## Final packages
+
+These packages were published from the application source after the activity-header correction. The guest recomputed the same SHA-256 values and the same zip sizes. Before this commit, the host recomputed the same SHA-256 values, and no application source file was newer than the published zips. They are the latest validated packages. Product version remains 1.0.0-rc.1 and Authenticode remains NotSigned.
+
+| Package | Zip bytes | Folder bytes | SHA-256 |
+| --- | ---: | ---: | --- |
+| HardwareIdentityLab-1.0.0-rc.1-win-x64-framework-dependent.zip | 368422 | 866363 | 142b7c72104c0374358f9fd0a63fc9675db565f00d5b2fd2abb77ee12e5e2152 |
+| HardwareIdentityLab-1.0.0-rc.1-win-x64-self-contained.zip | 63419794 | 147127176 | 1895c4d3f2277bebbc23269730c1327bc24e00bd7bc6bf270cf9505c9ea39f86 |
 
 ## Remaining limitations
 
@@ -148,6 +167,10 @@ Mark each row PASS, FAIL, or UNEXECUTED. Do not convert UNEXECUTED to PASS becau
 | Scale 100% after the window fit, populated | PASS | PASS |
 | Scale 125% after the window fit, populated | PASS | PASS |
 | Scale 150% after the window fit, populated | PASS | PASS |
+| Final packages, scale 100%, populated panes and checklist | PASS | PASS |
+| Final packages, scale 125%, populated panes | PASS | PASS |
+| Final packages, scale 125%, stop, restart, maximize, and restore | PASS | PASS |
+| Final packages, scale 150%, populated panes | PASS | PASS |
 | UUID presence, board serial presence, and disk count unchanged, values omitted | PASS | PASS |
 | No application installer | PASS | PASS |
 | No remote network connection during normal operation | PASS | PASS |
@@ -166,7 +189,13 @@ The 150% follow-up used a DPI-aware measurement on a 1920 by 1080 display at sys
 
 The corrected packages were tested again on the same 1920 by 1080 display with inventory read, a synthetic profile selected, and eight request rows. At 100%, DPI 96, the work area was 1920 by 1032. The self-contained window was 980 by 960 at (156, 72). The framework-dependent window was 980 by 960 at (234, 72). Both bottoms met the work area. At 125%, DPI 120, the work area was 1920 by 1020. Both windows were 1225 by 1020 physical pixels, which is the design width and the work-area height. The self-contained window was at (32, 0) and the framework-dependent window was at (192, 0). At 150%, DPI 144, the work area was again 1920 by 1008. Both windows were 1470 by 1008 at (38, 0). That height is the work area. 1470 by 1008 physical pixels is 980 by 672 device-independent pixels, so the design height of 960 was clamped and the design width was kept. On every one of these six runs the status text and the request counters were inside the work area, no operation button was outside it, no focused element was offscreen, and tab reached the six enabled buttons. Cancel and Start were disabled while the endpoint was listening, so they were not tab stops. Stop then reported `Test client endpoint stopped.`, Start was enabled, and the next start reported listening. Maximize kept the status text inside the work area. Restore returned the same rectangle and kept the status text inside it. There was no User Account Control prompt. `verify --repeat 2` exited 0 and the activity count was 8. At 100% and 125% both vertically scrollable panes moved. At 150% the request-activity pane moved from 0 to about 1.9 percent. The inventory pane stayed at 0 percent while the measured inventory and profile fields remained inside the work area. The same corrected packages repeated the checklist at 100%: both exited 0 with eight PASS lines, mismatch exited 1 with eight FAIL lines, reload exited 0, and close exited 2.
 
-LogPixels was set back to 96 after the 150% retest, and LabTester was signed out. The next sign-in uses 100%.
+LogPixels was set back to 96 after that 150% retest, and LabTester was signed out. The next sign-in used 100%.
+
+The final packages were tested on the same guest after the activity header moved into its scroll viewer. The guest has one physical disk. Three synthetic disks, the stale-inventory line, and a populated request list were covered by the layout test, not by extra guest disks. At 100%, DPI 96, the work area was 1920 by 1032. The self-contained window was 980 by 960 at (26, 26). The framework-dependent window was 980 by 960 at (208, 72). Inventory and profile scroll panes were 266 physical pixels high, and the activity pane was 146. The masked disk serial was the text Hidden and scrolled into the inventory pane. All 8 request rows scrolled into the activity pane. At 125%, DPI 120, the work area was 1920 by 1020. Both windows were 1225 by 1020. The self-contained window was at (224, 0). Inventory and profile panes were 154 physical pixels high, about 123 device-independent pixels, and the activity pane was 182 physical pixels, about 146 device-independent pixels. The masked serial and all 8 request rows scrolled into those panes. The first self-contained 125% log stopped after the keyboard pass and did not record stop or maximize. A later lifecycle-only run of the same extracted self-contained package, without repeating the pane measurements, recorded DPI 120, work area 1920 by 1020, the same window 1225 by 1020 at (224, 0), Stop, Start enabled, a second start listening, maximize with the status text inside the work area, and restore of that rectangle with the status text inside it. The framework-dependent 125% run had already recorded Stop, an enabled Start, maximize, and restore inside the work area. At 150%, DPI 144, the work area was 1920 by 1008. Both windows were 1470 by 1008. The self-contained window was at (38, 0) and the framework-dependent window was at (152, 0). Inventory and profile panes were 71 physical pixels high, about 47 device-independent pixels, and the activity pane was 219 physical pixels, about 146 device-independent pixels. The masked serial and all 8 request rows scrolled into those panes. Both 150% runs recorded Stop, an enabled Start, maximize, and restore with the status text inside the work area. No focused element was offscreen. `verify --repeat 2` exited 0 and the activity count was 8 on every completed populated run.
+
+The final packages repeated the checklist at 100% for both layouts. There was no User Account Control prompt. Ready, Valid synthetic profile, Synthetic profile saved., and Test client endpoint is listening. were recorded. Verify exited 0 with received 8, successful 8, and rejected 0. Mismatch exited 1. Reload exited 0. After the window closed, verify exited 2.
+
+LogPixels was set back to 96 after the final 150% run, and LabTester was signed out. The next sign-in used 100%. After the self-contained 125% lifecycle completion, LogPixels was set to 96 again and LabTester was signed out. Snapshot clean-baseline was not deleted or merged. No tag and no release were created.
 
 Before the first launch, as LabTester, the product UUID was non-empty, the baseboard serial was non-empty, and the physical disk count was 1. After the last check those three facts were the same. The identifier strings were not written. The temporary profile file was absent at the end. Both packages were unzipped folders. With the guest network link disabled, neither `App.exe` nor `HardwareIdentityLab.TestClient.exe` had a non-loopback TCP endpoint, and verify exited 0. The link was turned back on.
 

@@ -100,8 +100,8 @@
         </DockPanel>
       </Border>
       <Border Grid.Row="2" Grid.ColumnSpan="3" Padding="16" ClipToBounds="True" Background="{StaticResource CardBackground}" BorderBrush="{StaticResource CardBorder}" BorderThickness="1" CornerRadius="6">
-        <DockPanel>
-          <StackPanel DockPanel.Dock="Top">
+        <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+          <StackPanel>
             <TextBlock Style="{StaticResource CardTitle}" Text="Request activity"/>
             <TextBlock Style="{StaticResource CardSubtitle}" TextWrapping="Wrap" Text="Successful counts a response written to the pipe. It does not show that the client received or accepted it. Handling is the server time after the request line is read, including the write attempt."/>
             <TextBlock AutomationProperties.AutomationId="EndpointState" Text="{Binding EndpointState, Mode=OneWay}"/>
@@ -113,28 +113,24 @@
               <TextBlock Foreground="{StaticResource MutedText}" Text="Rejected"/>
               <TextBlock Margin="6,0,0,0" AutomationProperties.AutomationId="RequestsRejected" Text="{Binding RequestsRejected, Mode=OneWay}"/>
             </StackPanel>
-          </StackPanel>
-          <Grid>
             <TextBlock Style="{StaticResource EmptyState}" Text="No requests have been received." Visibility="{Binding HasRequestActivity, Converter={StaticResource ShowWhenFalse}}"/>
-            <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Visibility="{Binding HasRequestActivity, Converter={StaticResource ShowWhenTrue}}">
-              <ItemsControl ItemsSource="{Binding RequestActivity}" KeyboardNavigation.TabNavigation="Continue">
-                <ItemsControl.ItemTemplate>
-                  <DataTemplate>
-                    <StackPanel Margin="0,8,0,0">
-                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Timestamp, Mode=OneWay}"/>
-                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding RequestId, Mode=OneWay}"/>
-                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Field, Mode=OneWay}"/>
-                      <TextBlock Style="{StaticResource FieldValue}" TextWrapping="Wrap" Text="{Binding Response, Mode=OneWay}"/>
-                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Status, Mode=OneWay}"/>
-                      <TextBlock Style="{StaticResource FieldValue}" Text="Handling"/>
-                      <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Duration, Mode=OneWay}"/>
-                    </StackPanel>
-                  </DataTemplate>
-                </ItemsControl.ItemTemplate>
-              </ItemsControl>
-            </ScrollViewer>
-          </Grid>
-        </DockPanel>
+            <ItemsControl ItemsSource="{Binding RequestActivity}" KeyboardNavigation.TabNavigation="Continue" Visibility="{Binding HasRequestActivity, Converter={StaticResource ShowWhenTrue}}">
+              <ItemsControl.ItemTemplate>
+                <DataTemplate>
+                  <StackPanel Margin="0,8,0,0">
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Timestamp, Mode=OneWay}"/>
+                    <TextBlock Style="{StaticResource FieldValue}" AutomationProperties.AutomationId="RequestId" Text="{Binding RequestId, Mode=OneWay}"/>
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Field, Mode=OneWay}"/>
+                    <TextBlock Style="{StaticResource FieldValue}" TextWrapping="Wrap" Text="{Binding Response, Mode=OneWay}"/>
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Status, Mode=OneWay}"/>
+                    <TextBlock Style="{StaticResource FieldValue}" Text="Handling"/>
+                    <TextBlock Style="{StaticResource FieldValue}" Text="{Binding Duration, Mode=OneWay}"/>
+                  </StackPanel>
+                </DataTemplate>
+              </ItemsControl.ItemTemplate>
+            </ItemsControl>
+          </StackPanel>
+        </ScrollViewer>
       </Border>
     </Grid>
   </DockPanel>

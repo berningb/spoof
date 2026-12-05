@@ -127,6 +127,8 @@ public class WindowWorkAreaFitTests
         Assert.True(placed.Left + placed.Width <= work.Right);
     }
 
+    // Unequal horizontal and vertical DPI, and a monitor above the primary, are converted by WindowWorkAreaFit.
+    // This is arithmetic coverage only. It is not a Windows multi-monitor session.
     [Fact]
     public void AMonitorAboveThePrimaryKeepsItsNegativeTop()
     {

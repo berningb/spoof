@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-Independent VM validation and both defect corrections are recorded in `docs/INDEPENDENT-VALIDATION.md`. The stop-button command refresh is posted onto the UI thread. The window is clamped to the monitor work area, which corrects the 150% case where the status bar fell outside a 1080-pixel display. The inventory row keeps a scroll viewport at that height. Multi-monitor DPI transitions were not independently exercised. Unexpected listener loss is covered by automated tests and was not executed in the published guest. Physical hardware diversity remains untested. The distribution packages remain unsigned. This is not a tagged release and it does not change the 1.0.0-rc.1 version.
+Independent VM validation and both defect corrections are recorded in `docs/INDEPENDENT-VALIDATION.md`. The stop-button command refresh is posted onto the UI thread. The window is clamped to the monitor work area, which corrects the 150% case where the status bar fell outside a 1080-pixel display. The inventory row keeps a scroll viewport at that height. The request activity header now scrolls with the request rows, so the 88 device-independent-pixel minimum no longer leaves that list with a zero viewport. The latest validated package checksums are the final package table in that report. The self-contained 125% stop, restart, maximize, and restore check is recorded there. Multi-monitor DPI transitions were not independently exercised. Unexpected listener loss is covered by automated tests and was not executed in the published guest. Physical hardware diversity remains untested. The distribution packages remain unsigned. This is not a tagged release and it does not change the 1.0.0-rc.1 version.
 
 ## 80f49a5
 
